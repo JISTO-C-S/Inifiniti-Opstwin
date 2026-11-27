@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: infiniti-opstwin
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-postgres.txt
+    startCommand: python -m opstwin.hosted
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: OPSTWIN_POSTGRES_SCHEMA
+        value: opstwin
+      - key: OPSTWIN_DATABASE_URL
+        sync: false
+      - key: OPSTWIN_BOOTSTRAP_PASSWORD
+        sync: false

@@ -1,0 +1,622 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// CORE / TENANT / IDENTITY (Shared Platform Foundation)
+// ============================================================================
+
+enum Role {
+  COMPANY_OWNER
+  COMPANY_ADMIN
+  DEPARTMENT_MANAGER
+  PROJECT_MANAGER
+  FINANCE_USER
+  EMPLOYEE
+}
+
+model Tenant {
+  id              String   @id @default(uuid()) @db.Uuid
+  name            String   @db.VarChar(150)
+  slug            String   @unique @db.VarChar(80)
+  defaultCurrency String   @default("INR") @db.VarChar(3)
+  timezone        String   @default("Asia/Kolkata") @db.VarChar(64)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  memberships      Membership[]
+  projects         Project[]
+  tasks            Task[]
+  invoices         Invoice[]
+  quotes           Quote[]
+  vendorBills      VendorBill[]
+  taxCodes         TaxCode[]
+  expenses         Expense[]
+  approvalRules    ApprovalRule[]
+  approvalRequests ApprovalRequest[]
+  notifications    Notification[]
+  auditEvents      AuditEvent[]
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique @db.VarChar(255)
+  fullName     String   @db.VarChar(150)
+  passwordHash String   @db.VarChar(255)
+  department   String?  @db.VarChar(100)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  memberships        Membership[]
+  managedProjects    Project[]         @relation("ProjectManager")
+  projectMemberships ProjectMember[]
+  assignedTasks      Task[]            @relation("TaskAssignee")
+  taskComments       TaskComment[]
+  taskAttachments    TaskAttachment[]
+  projectDocuments   ProjectDocument[]
+  submittedExpenses  Expense[]         @relation("ExpenseSubmitter")
+  approvalRequests   ApprovalRequest[] @relation("ApprovalRequester")
+  decidedApprovals   ApprovalRequest[] @relation("ApprovalDecider")
+  approvalHistories  ApprovalHistory[]
+  paymentRecords     PaymentRecord[]
+  notifications      Notification[]
+  auditEvents        AuditEvent[]
+}
+
+model Membership {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  userId    String   @db.Uuid
+  role      Role     @default(EMPLOYEE)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId])
+  @@index([tenantId, role])
+}
+
+model AuditEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @db.Uuid
+  actorId    String?  @db.Uuid
+  action     String   @db.VarChar(100)
+  entityType String   @db.VarChar(80)
+  entityId   String   @db.VarChar(80)
+  metadata   Json?
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  actor  User?  @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, entityType, entityId])
+  @@index([tenantId, createdAt])
+}
+
+// ============================================================================
+// A & B. PROJECT & TASK MANAGEMENT
+// ============================================================================
+
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  CANCELLED
+}
+
+model Project {
+  id               String        @id @default(uuid()) @db.Uuid
+  tenantId         String        @db.Uuid
+  code             String        @db.VarChar(32)
+  name             String        @db.VarChar(200)
+  description      String?       @db.Text
+  clientName       String?       @db.VarChar(150)
+  status           ProjectStatus @default(PLANNING)
+  projectManagerId String?       @db.Uuid
+  startDate        DateTime?     @db.Timestamptz(3)
+  deadline         DateTime?     @db.Timestamptz(3)
+  progressPercent  Int           @default(0)
+  budgetAmount     Decimal?      @db.Decimal(14, 2)
+  currency         String        @default("INR") @db.VarChar(3)
+  createdAt        DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime      @updatedAt @db.Timestamptz(3)
+  createdBy        String?       @db.Uuid
+  updatedBy        String?       @db.Uuid
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  projectManager User?           @relation("ProjectManager", fields: [projectManagerId], references: [id], onDelete: SetNull)
+  members        ProjectMember[]
+  tasks          Task[]
+  documents      ProjectDocument[]
+  invoices       Invoice[]
+  quotes         Quote[]
+  vendorBills    VendorBill[]
+  expenses       Expense[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+  @@index([tenantId, projectManagerId])
+  @@index([tenantId, deadline])
+}
+
+model ProjectMember {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @db.Uuid
+  projectId     String   @db.Uuid
+  userId        String   @db.Uuid
+  roleInProject String   @default("CONTRIBUTOR") @db.VarChar(60)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([tenantId, projectId])
+}
+
+model ProjectDocument {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @db.Uuid
+  projectId    String   @db.Uuid
+  uploadedById String   @db.Uuid
+  fileName     String   @db.VarChar(255)
+  mimeType     String   @db.VarChar(120)
+  sizeBytes    Int
+  storageKey   String   @db.VarChar(500)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  project    Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  uploadedBy User    @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, projectId])
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  IN_REVIEW
+  DONE
+  BLOCKED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+model Task {
+  id          String       @id @default(uuid()) @db.Uuid
+  tenantId    String       @db.Uuid
+  projectId   String       @db.Uuid
+  title       String       @db.VarChar(250)
+  description String?      @db.Text
+  status          TaskStatus   @default(TODO)
+  priority        TaskPriority @default(MEDIUM)
+  progressPercent Int          @default(0)
+  assigneeId      String?      @db.Uuid
+  deadline    DateTime?    @db.Timestamptz(3)
+  completedAt DateTime?    @db.Timestamptz(3)
+  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @db.Timestamptz(3)
+  createdBy   String?      @db.Uuid
+  updatedBy   String?      @db.Uuid
+
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project     Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  assignee    User?            @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  comments    TaskComment[]
+  attachments TaskAttachment[]
+
+  @@index([tenantId, projectId])
+  @@index([tenantId, status])
+  @@index([tenantId, assigneeId])
+  @@index([tenantId, deadline])
+}
+
+model TaskComment {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  taskId    String   @db.Uuid
+  authorId  String   @db.Uuid
+  body      String   @db.Text
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  task   Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  author User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, taskId])
+}
+
+model TaskAttachment {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @db.Uuid
+  taskId       String   @db.Uuid
+  uploadedById String   @db.Uuid
+  fileName     String   @db.VarChar(255)
+  mimeType     String   @db.VarChar(120)
+  sizeBytes    Int
+  storageKey   String   @db.VarChar(500)
+  url          String   @db.VarChar(500)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  task       Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  uploadedBy User @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, taskId])
+}
+
+// ============================================================================
+// C. FINANCE MANAGEMENT (Invoices, Items, Payments, Expenses)
+// ============================================================================
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  VOID
+}
+
+model Invoice {
+  id             String        @id @default(uuid()) @db.Uuid
+  tenantId       String        @db.Uuid
+  projectId      String?       @db.Uuid
+  invoiceNumber  String        @db.VarChar(60)
+  clientName     String        @db.VarChar(150)
+  clientEmail    String?       @db.VarChar(255)
+  status         InvoiceStatus @default(DRAFT)
+  issueDate      DateTime      @default(now()) @db.Timestamptz(3)
+  dueDate        DateTime      @db.Timestamptz(3)
+  currency       String        @default("INR") @db.VarChar(3)
+  subtotalAmount Decimal       @default(0) @db.Decimal(14, 2)
+  taxAmount      Decimal       @default(0) @db.Decimal(14, 2)
+  totalAmount    Decimal       @default(0) @db.Decimal(14, 2)
+  paidAmount     Decimal       @default(0) @db.Decimal(14, 2)
+  notes          String?       @db.Text
+  idempotencyKey String?       @db.VarChar(120)
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
+  createdBy      String?       @db.Uuid
+  updatedBy      String?       @db.Uuid
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project  Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  items    InvoiceItem[]
+  payments PaymentRecord[]
+
+  @@unique([tenantId, invoiceNumber])
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, status])
+  @@index([tenantId, dueDate])
+  @@index([tenantId, projectId])
+}
+
+model InvoiceItem {
+  id             String  @id @default(uuid()) @db.Uuid
+  tenantId       String  @db.Uuid
+  invoiceId      String  @db.Uuid
+  description    String  @db.VarChar(300)
+  quantity       Decimal @db.Decimal(10, 2)
+  unitPrice      Decimal @db.Decimal(14, 2)
+  taxRatePercent Decimal @default(0) @db.Decimal(5, 2)
+  lineTotal      Decimal @db.Decimal(14, 2)
+  sortOrder      Int     @default(0)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, invoiceId])
+}
+
+model PaymentRecord {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @db.Uuid
+  invoiceId       String   @db.Uuid
+  amount          Decimal  @db.Decimal(14, 2)
+  currency        String   @default("INR") @db.VarChar(3)
+  paymentMethod   String   @db.VarChar(60)
+  referenceNumber String?  @db.VarChar(120)
+  paidAt          DateTime @default(now()) @db.Timestamptz(3)
+  notes           String?  @db.Text
+  idempotencyKey  String?  @db.VarChar(120)
+  recordedById    String?  @db.Uuid
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+
+  invoice    Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  recordedBy User?   @relation(fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, invoiceId])
+}
+
+enum ExpenseCategory {
+  TRAVEL
+  SOFTWARE
+  EQUIPMENT
+  MEALS
+  CONTRACTOR
+  OFFICE
+  OTHER
+}
+
+enum ExpenseStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  REIMBURSED
+}
+
+model Expense {
+  id            String          @id @default(uuid()) @db.Uuid
+  tenantId      String          @db.Uuid
+  projectId     String?         @db.Uuid
+  submittedById String          @db.Uuid
+  title         String          @db.VarChar(200)
+  category      ExpenseCategory @default(OTHER)
+  amount        Decimal         @db.Decimal(14, 2)
+  currency      String          @default("INR") @db.VarChar(3)
+  expenseDate   DateTime        @db.Timestamptz(3)
+  receiptUrl    String?         @db.VarChar(500)
+  notes         String?         @db.Text
+  status        ExpenseStatus   @default(DRAFT)
+  createdAt     DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime        @updatedAt @db.Timestamptz(3)
+  createdBy     String?         @db.Uuid
+  updatedBy     String?         @db.Uuid
+
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project     Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  submittedBy User     @relation("ExpenseSubmitter", fields: [submittedById], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status])
+  @@index([tenantId, submittedById])
+  @@index([tenantId, projectId])
+}
+
+// ============================================================================
+// D. APPROVAL MANAGEMENT
+// ============================================================================
+
+enum ApprovalEntityType {
+  EXPENSE
+  VENDOR_BILL
+  QUOTE
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum ApprovalAction {
+  SUBMITTED
+  STEP_APPROVED
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model ApprovalRule {
+  id            String             @id @default(uuid()) @db.Uuid
+  tenantId      String             @db.Uuid
+  name          String             @db.VarChar(150)
+  entityType    ApprovalEntityType @default(EXPENSE)
+  minAmount     Decimal            @default(0) @db.Decimal(14, 2)
+  requiredRoles Role[]
+  isActive      Boolean            @default(true)
+  createdAt     DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime           @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, entityType, isActive])
+}
+
+model ApprovalRequest {
+  id            String             @id @default(uuid()) @db.Uuid
+  tenantId      String             @db.Uuid
+  entityType    ApprovalEntityType @default(EXPENSE)
+  entityId      String             @db.Uuid
+  requesterId   String             @db.Uuid
+  status        ApprovalStatus     @default(PENDING)
+  currentStep   Int                @default(1)
+  totalSteps    Int                @default(1)
+  requiredRoles Role[]
+  reason        String?            @db.Text
+  decidedById   String?            @db.Uuid
+  decidedAt     DateTime?          @db.Timestamptz(3)
+  createdAt     DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime           @updatedAt @db.Timestamptz(3)
+
+  tenant    Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  requester User              @relation("ApprovalRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  decidedBy User?             @relation("ApprovalDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  history   ApprovalHistory[]
+
+  @@index([tenantId, status])
+  @@index([tenantId, entityType, entityId])
+  @@index([tenantId, requesterId])
+}
+
+model ApprovalHistory {
+  id                String          @id @default(uuid()) @db.Uuid
+  tenantId          String          @db.Uuid
+  approvalRequestId String          @db.Uuid
+  action            ApprovalAction
+  actorId           String          @db.Uuid
+  reason            String?         @db.Text
+  previousStatus    ApprovalStatus?
+  newStatus         ApprovalStatus
+  createdAt         DateTime        @default(now()) @db.Timestamptz(3)
+
+  approvalRequest ApprovalRequest @relation(fields: [approvalRequestId], references: [id], onDelete: Cascade)
+  actor           User            @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, approvalRequestId])
+}
+
+// ============================================================================
+// C2. QUOTES, VENDOR BILLS & TAX CODES
+// ============================================================================
+
+model TaxCode {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @db.Uuid
+  code        String   @db.VarChar(32)
+  name        String   @db.VarChar(120)
+  ratePercent Decimal  @db.Decimal(5, 2)
+  isDefault   Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive])
+}
+
+enum QuoteStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CONVERTED
+}
+
+model Quote {
+  id                 String      @id @default(uuid()) @db.Uuid
+  tenantId           String      @db.Uuid
+  projectId          String?     @db.Uuid
+  quoteNumber        String      @db.VarChar(60)
+  clientName         String      @db.VarChar(150)
+  clientEmail        String?     @db.VarChar(255)
+  status             QuoteStatus @default(DRAFT)
+  issueDate          DateTime    @default(now()) @db.Timestamptz(3)
+  validUntil         DateTime    @db.Timestamptz(3)
+  currency           String      @default("INR") @db.VarChar(3)
+  subtotalAmount     Decimal     @default(0) @db.Decimal(14, 2)
+  taxAmount          Decimal     @default(0) @db.Decimal(14, 2)
+  totalAmount        Decimal     @default(0) @db.Decimal(14, 2)
+  notes              String?     @db.Text
+  convertedInvoiceId String?     @db.Uuid
+  createdAt          DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime    @updatedAt @db.Timestamptz(3)
+  createdBy          String?     @db.Uuid
+  updatedBy          String?     @db.Uuid
+
+  tenant  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project Project?    @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  items   QuoteItem[]
+
+  @@unique([tenantId, quoteNumber])
+  @@index([tenantId, status])
+}
+
+model QuoteItem {
+  id             String  @id @default(uuid()) @db.Uuid
+  tenantId       String  @db.Uuid
+  quoteId        String  @db.Uuid
+  description    String  @db.VarChar(300)
+  quantity       Decimal @db.Decimal(10, 2)
+  unitPrice      Decimal @db.Decimal(14, 2)
+  taxRatePercent Decimal @default(0) @db.Decimal(5, 2)
+  lineTotal      Decimal @db.Decimal(14, 2)
+  sortOrder      Int     @default(0)
+
+  quote Quote @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, quoteId])
+}
+
+enum VendorBillStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  PAID
+  REJECTED
+  VOID
+}
+
+model VendorBill {
+  id             String           @id @default(uuid()) @db.Uuid
+  tenantId       String           @db.Uuid
+  projectId      String?          @db.Uuid
+  billNumber     String           @db.VarChar(60)
+  vendorName     String           @db.VarChar(150)
+  vendorEmail    String?          @db.VarChar(255)
+  status         VendorBillStatus @default(DRAFT)
+  billDate       DateTime         @default(now()) @db.Timestamptz(3)
+  dueDate        DateTime         @db.Timestamptz(3)
+  currency       String           @default("INR") @db.VarChar(3)
+  subtotalAmount Decimal          @default(0) @db.Decimal(14, 2)
+  taxAmount      Decimal          @default(0) @db.Decimal(14, 2)
+  totalAmount    Decimal          @default(0) @db.Decimal(14, 2)
+  paidAmount     Decimal          @default(0) @db.Decimal(14, 2)
+  notes          String?          @db.Text
+  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime         @updatedAt @db.Timestamptz(3)
+  createdBy      String?          @db.Uuid
+  updatedBy      String?          @db.Uuid
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, billNumber])
+  @@index([tenantId, status])
+  @@index([tenantId, dueDate])
+}
+
+// ============================================================================
+// E. NOTIFICATIONS
+// ============================================================================
+
+enum NotificationType {
+  TASK_ASSIGNED
+  TASK_UPDATED
+  TASK_OVERDUE
+  APPROVAL_SUBMITTED
+  APPROVAL_APPROVED
+  APPROVAL_REJECTED
+  INVOICE_CREATED
+  INVOICE_PAID
+  INVOICE_OVERDUE
+}
+
+model Notification {
+  id          String           @id @default(uuid()) @db.Uuid
+  tenantId    String           @db.Uuid
+  recipientId String           @db.Uuid
+  type        NotificationType
+  title       String           @db.VarChar(200)
+  message     String           @db.Text
+  entityType  String?          @db.VarChar(80)
+  entityId    String?          @db.VarChar(80)
+  isRead      Boolean          @default(false)
+  readAt      DateTime?        @db.Timestamptz(3)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  recipient User   @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, recipientId, isRead])
+  @@index([tenantId, createdAt])
+}
