@@ -178,6 +178,7 @@ def mount(api, Auth):
                 raise HTTPException(409, "Check in before checking out.")
             key = open_shift["id"]
             update(tx, who, "hr_attendance", key, ended_at=now)
+        crm.activity(tx, who, "Attendance recorded", f"{form.action} · {today}")
         return get(tx, who, "hr_attendance", key)
 
     @api.post("/suite/hr/payroll", status_code=201, tags=["HR"])

@@ -28,6 +28,7 @@ import {
   AddInvoiceItemDto,
   CreateExpenseDto,
   CreateInvoiceDto,
+  CreateOrderInvoiceDto,
   CreateQuoteDto,
   CreateTaxCodeDto,
   CreateVendorBillDto,
@@ -89,7 +90,27 @@ export class FinanceService {
     private readonly notificationsService: NotificationsService,
   ) {}
 
-  async createInvoice(user: AuthenticatedUser, dto: CreateInvoiceDto) {
+  async createOrderInvoice(user: AuthenticatedUser, dto: CreateOrderInvoiceDto) {
+    const findInvoice = () => this.prisma.invoice.findUnique({
+      where: { tenantId_sourceSalesOrderId: { tenantId: user.tenantId, sourceSalesOrderId: dto.sourceSalesOrderId } },
+      include: { items: true, payments: true },
+    });
+    const existing = await findInvoice();
+    if (existing) return existing;
+    try {
+      return await this.createInvoice(user, dto, dto.sourceSalesOrderId);
+    } catch (error) {
+      if (error instanceof ConflictException ||
+          (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
+        const created = await findInvoice();
+        if (created) return created;
+        throw new ConflictException('The invoice number is already in use.');
+      }
+      throw error;
+    }
+  }
+
+  async createInvoice(user: AuthenticatedUser, dto: CreateInvoiceDto, sourceSalesOrderId?: string) {
     if (dto.idempotencyKey) {
       const existingByKey = await this.prisma.invoice.findUnique({
         where: {
@@ -133,6 +154,7 @@ export class FinanceService {
         tenantId: user.tenantId,
         projectId: dto.projectId,
         invoiceNumber: dto.invoiceNumber,
+        sourceSalesOrderId,
         clientName: dto.clientName,
         clientEmail: dto.clientEmail,
         status: InvoiceStatus.DRAFT,
@@ -171,6 +193,7 @@ export class FinanceService {
         invoiceNumber: invoice.invoiceNumber,
         totalAmount: computed.totalAmount,
         currency: invoice.currency,
+        ...(sourceSalesOrderId ? { sourceSalesOrderId } : {}),
       },
     });
 
@@ -215,6 +238,11 @@ export class FinanceService {
           sortOrder: invoice.items.length,
         },
       });
+
+      await this.auditService.log({
+        tenantId: user.tenantId, actorId: user.userId, action: 'INVOICE_ITEM_ADDED',
+        entityType: 'INVOICE', entityId: invoice.id, metadata: { invoiceNumber: invoice.invoiceNumber },
+      }, tx);
 
       return tx.invoice.update({
         where: { id: invoice.id },
@@ -1257,23 +1285,30 @@ export class FinanceService {
       throw new NotFoundException('Tax code not found');
     }
 
-    if (dto.isDefault) {
-      await this.prisma.taxCode.updateMany({
-        where: { tenantId: user.tenantId, isDefault: true },
-        data: { isDefault: false },
-      });
-    }
+    return this.prisma.$transaction(async tx => {
+      if (dto.isDefault) {
+        await tx.taxCode.updateMany({
+          where: { tenantId: user.tenantId, isDefault: true },
+          data: { isDefault: false },
+        });
+      }
 
-    return this.prisma.taxCode.update({
-      where: { id },
-      data: {
-        ...(dto.name !== undefined ? { name: dto.name } : {}),
-        ...(dto.ratePercent !== undefined
-          ? { ratePercent: new Prisma.Decimal(dto.ratePercent) }
-          : {}),
-        ...(dto.isDefault !== undefined ? { isDefault: dto.isDefault } : {}),
-        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
-      },
+      const updated = await tx.taxCode.update({
+        where: { id },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name } : {}),
+          ...(dto.ratePercent !== undefined
+            ? { ratePercent: new Prisma.Decimal(dto.ratePercent) }
+            : {}),
+          ...(dto.isDefault !== undefined ? { isDefault: dto.isDefault } : {}),
+          ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        },
+      });
+      await this.auditService.log({
+        tenantId: user.tenantId, actorId: user.userId, action: 'TAX_CODE_UPDATED',
+        entityType: 'TAX_CODE', entityId: id, metadata: { code: updated.code },
+      }, tx);
+      return updated;
     });
   }
 
@@ -1284,7 +1319,13 @@ export class FinanceService {
     if (!existing) {
       throw new NotFoundException('Tax code not found');
     }
-    await this.prisma.taxCode.delete({ where: { id } });
-    return { deleted: true };
+    return this.prisma.$transaction(async tx => {
+      await tx.taxCode.delete({ where: { id } });
+      await this.auditService.log({
+        tenantId: user.tenantId, actorId: user.userId, action: 'TAX_CODE_DELETED',
+        entityType: 'TAX_CODE', entityId: id, metadata: { code: existing.code },
+      }, tx);
+      return { deleted: true };
+    });
   }
 }

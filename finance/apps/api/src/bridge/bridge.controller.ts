@@ -1,6 +1,6 @@
-import { Body, Controller, Get, Headers, HttpCode, Post, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { Role } from '@prisma/client';
-import { timingSafeEqual } from 'node:crypto';
+import { requireBridgeSecret } from './bridge-auth';
 import { PrismaService } from '../prisma/prisma.service';
 
 interface WorkspaceSnapshot {
@@ -13,25 +13,56 @@ interface WorkspaceSnapshot {
 export class BridgeController {
   constructor(private readonly prisma: PrismaService) {}
 
-  private authorize(presented = '') {
-    const secret = Buffer.from(process.env.OPSTWIN_BRIDGE_SECRET ?? '');
-    const candidate = Buffer.from(presented);
-    if (secret.length < 32 || secret.length !== candidate.length || !timingSafeEqual(secret, candidate)) {
-      throw new UnauthorizedException();
-    }
-  }
-
   @Get('ready')
   @HttpCode(204)
   async ready(@Headers('x-opstwin-bridge') secret?: string) {
-    this.authorize(secret);
+    requireBridgeSecret(secret);
     await this.prisma.$queryRaw`SELECT 1`;
+  }
+
+  @Get('audit/:tenantId')
+  async activity(
+    @Headers('x-opstwin-bridge') secret: string | undefined,
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Query('limit') limitRaw = '25',
+    @Query('offset') offsetRaw = '0',
+  ) {
+    requireBridgeSecret(secret);
+    const limit = Number(limitRaw);
+    const offset = Number(offsetRaw);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isInteger(offset) || offset < 0 || offset > 2_147_483_647) {
+      throw new BadRequestException('Invalid activity page.');
+    }
+    const where = { tenantId };
+    const [rows, total] = await this.prisma.$transaction([
+      this.prisma.auditEvent.findMany({
+        where, skip: offset, take: limit, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { id: true, action: true, entityType: true, entityId: true, metadata: true, createdAt: true,
+                  actor: { select: { fullName: true } } },
+      }),
+      this.prisma.auditEvent.count({ where }),
+    ]);
+    return {
+      limit, offset, total,
+      items: rows.map(row => {
+        const metadata = row.metadata as Record<string, unknown> | null;
+        const reference = [metadata?.invoiceNumber, metadata?.quoteNumber, metadata?.billNumber, metadata?.code]
+          .find(value => typeof value === 'string' && value.length > 0);
+        const label = row.action.toLowerCase().replaceAll('_', ' ');
+        return {
+          id: row.id, action: 'Finance · ' + label[0].toUpperCase() + label.slice(1),
+          detail: String(reference ?? row.entityId), created_at: row.createdAt,
+          actor_name: row.actor?.fullName ?? 'System',
+        };
+      }),
+    };
   }
 
   @Post('sync')
   @HttpCode(204)
   async sync(@Headers('x-opstwin-bridge') secret: string | undefined, @Body() snapshot: WorkspaceSnapshot) {
-    this.authorize(secret);
+    requireBridgeSecret(secret);
     const { workspace, members, projects } = snapshot;
     const tenantId = workspace.id;
     const tenantFields = { name: workspace.name, defaultCurrency: workspace.currency, timezone: workspace.timezone };

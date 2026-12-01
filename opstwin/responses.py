@@ -152,6 +152,10 @@ class Event(BaseModel):
     actor_name: str
 
 
+class AuditPage(Page[Event]):
+    finance_unavailable: bool = False
+
+
 class RecordEvent(Event):
     customer_id: UUID
     lead_id: UUID | None

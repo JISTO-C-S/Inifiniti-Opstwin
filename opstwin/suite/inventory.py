@@ -88,19 +88,25 @@ def mount(api, Auth):
     def create_supplier(form: Supplier, auth: Auth):
         tx, who = auth
         crm.require(who.role in INVENTORY)
-        return get(tx, who, "inv_suppliers", add(tx, who, "inv_suppliers", **form.model_dump()))
+        key = add(tx, who, "inv_suppliers", **form.model_dump())
+        crm.activity(tx, who, "Supplier added", form.name)
+        return get(tx, who, "inv_suppliers", key)
 
     @api.post("/suite/inventory/warehouses", status_code=201, tags=["Inventory"])
     def create_warehouse(form: Warehouse, auth: Auth):
         tx, who = auth
         crm.require(who.role in INVENTORY)
-        return get(tx, who, "inv_warehouses", add(tx, who, "inv_warehouses", **form.model_dump()))
+        key = add(tx, who, "inv_warehouses", **form.model_dump())
+        crm.activity(tx, who, "Warehouse added", form.name)
+        return get(tx, who, "inv_warehouses", key)
 
     @api.post("/suite/inventory/items", status_code=201, tags=["Inventory"])
     def create_item(form: Item, auth: Auth):
         tx, who = auth
         crm.require(who.role in INVENTORY)
-        return get(tx, who, "inv_items", add(tx, who, "inv_items", **form.model_dump()))
+        key = add(tx, who, "inv_items", **form.model_dump())
+        crm.activity(tx, who, "Stock item added", form.sku)
+        return get(tx, who, "inv_items", key)
 
     @api.put("/suite/inventory/suppliers/{key}", tags=["Inventory"])
     def edit_supplier(key: UUID, form: Supplier, auth: Auth):
@@ -108,6 +114,7 @@ def mount(api, Auth):
         crm.require(who.role in INVENTORY)
         get(tx, who, "inv_suppliers", key, "Supplier")
         update(tx, who, "inv_suppliers", key, **form.model_dump())
+        crm.activity(tx, who, "Supplier updated", form.name)
         return get(tx, who, "inv_suppliers", key)
 
     @api.put("/suite/inventory/warehouses/{key}", tags=["Inventory"])
@@ -116,6 +123,7 @@ def mount(api, Auth):
         crm.require(who.role in INVENTORY)
         get(tx, who, "inv_warehouses", key, "Warehouse")
         update(tx, who, "inv_warehouses", key, **form.model_dump())
+        crm.activity(tx, who, "Warehouse updated", form.name)
         return get(tx, who, "inv_warehouses", key)
 
     @api.put("/suite/inventory/items/{key}", tags=["Inventory"])
@@ -124,6 +132,7 @@ def mount(api, Auth):
         crm.require(who.role in INVENTORY)
         get(tx, who, "inv_items", key, "Stock item")
         update(tx, who, "inv_items", key, **form.model_dump())
+        crm.activity(tx, who, "Stock item updated", form.sku)
         return get(tx, who, "inv_items", key)
 
     @api.post("/suite/inventory/purchases", status_code=201, tags=["Inventory"])
@@ -136,6 +145,7 @@ def mount(api, Auth):
         key = add(tx, who, "inv_purchases", supplier_id=supplier["id"], warehouse_id=warehouse["id"], item_id=item["id"],
                   units=form.units, unit_cost_minor=amount_minor(form.unit_cost), currency=platform.organization(tx, who)["currency"],
                   status="Draft", requester_id=who.user_id, notes=form.notes, created_at=timestamp())
+        crm.activity(tx, who, "Purchase draft created", item["sku"])
         return get(tx, who, "inv_purchases", key)
 
     @api.post("/suite/inventory/purchases/{key}/transition", tags=["Inventory"])

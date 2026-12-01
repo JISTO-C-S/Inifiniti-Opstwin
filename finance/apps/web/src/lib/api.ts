@@ -20,7 +20,7 @@ export async function apiFetch<T = any>(path: string, options: RequestInit = {})
   if (workspace) headers.set('X-Workspace-ID', workspace);
 
   const response = await fetch('/api/operations' + path, { ...options, headers, cache: 'no-store' });
-  if (response.status === 401) window.location.replace('/');
+  if (response.status === 401) window.top?.location.replace('/');
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     const message = Array.isArray(error.message) ? error.message.join(', ') : error.message || error.detail;

@@ -17,6 +17,13 @@ BUSINESS_TABLES = (
 TENANT_POLICIES = {
     "postgres_tenant_policies": TENANT_TABLES,
     "postgres_business_policies": BUSINESS_TABLES,
+    "postgres_command_policies": ("command_targets", "command_samples", "command_exceptions", "command_actions"),
+    "postgres_prospect_policies": ("prospect_profiles", "prospect_runs", "prospect_events", "prospect_suppression"),
+    "postgres_register_policies": ("business_records", "business_record_events"),
+    "postgres_growth_policies": ("growth_records", "growth_events", "prospect_intake_batches"),
+    "postgres_specialist_policies": ("specialist_records", "specialist_events", "specialist_tender_sources", "specialist_section_access"),
+    "postgres_strategy_runtime_policies": ("strategy_objectives", "strategy_evidence", "strategy_scenarios",
+        "strategy_results", "strategy_initiatives", "runtime_policy", "runtime_runs", "runtime_events"),
 }
 
 

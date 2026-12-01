@@ -206,7 +206,7 @@ async function sales(page) {
             f('order_number', 'Order number'), notes()];
     }, path, 'POST', 'The order starts with the customer and value recorded on the lead.');
     const navigation = actions(page.go('CRM pipeline', 'leads'),
-        page.finance && '<a class="btn secondary" href="/operations/?tab=quotes">Quotations</a>');
+        page.ctx.permitted('finance-quotes') && page.go('Quotations', 'finance-quotes'));
     return page.layout(page.records('Sales order register', data, [['Order', 'order_number'], ['Customer', 'customer_name'],
         ['Lead', row => rich(page.go(row.lead_title, 'leads/' + row.lead_id))],
         ['Value', row => numMoney(row.total_minor, row.currency)], ['Status', stat], ['Created', row => page.stamp(row.created_at)]],

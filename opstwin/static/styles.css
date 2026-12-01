@@ -298,3 +298,41 @@ dialog::backdrop{background:#19112e76;backdrop-filter:blur(2px)}
 .suite-answer h2 { margin:0; font-size:15px; }
 .suite-answer p { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.55; }
 .suite-answer small { color:var(--muted); }
+
+.suite-register-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1rem; margin: 0; padding: 1.25rem; }
+.suite-register-details dt { font-weight: 600; font-size: .84rem; }
+.suite-register-details dd { margin: .35rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.suite-panel-body { padding: 0 1.25rem 1.25rem; }
+.suite-setup-command { overflow-x: auto; padding: .8rem; border: 1px solid currentColor; border-radius: .5rem; }
+
+.overview-section { margin: 18px 0; }
+.overview-section > h2 { font-size: 17px; margin: 0 0 10px; }
+.overview-departments, .overview-finance-grid { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.overview-departments { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.overview-figures { margin: 0; padding: 0 17px 12px; }
+.overview-figures > div { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); }
+.overview-figures dt, .overview-note { font-size: 12px; color: var(--muted); }
+.overview-figures dd { margin: 0; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.overview-note, .overview-retry { padding: 0 17px 14px; }
+.overview-finance-grid > .table-panel { min-width: 0; }
+.content.finance-page { padding-bottom: 0; }
+.finance-frame { display: block; width: 100%; height: calc(100dvh - 91px); min-height: 340px; border: 0; }
+@media(max-width: 950px) { .overview-finance-grid { grid-template-columns: 1fr; } }
+@media(max-width: 650px) { .finance-frame { height: calc(100dvh - 71px); } }
+
+.audit-notice{padding:10px 16px;color:#79510f;background:#fff8e8;font-size:12px}
+
+.prospect-draft { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.prospect-evidence { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 48ch; max-height: 16rem; overflow: auto; }
+.prospect-steps { margin: 0; padding: 0 20px 16px 42px; }
+.prospect-steps li { margin: 5px 0; }
+.prospect-steps small { color: var(--muted); }
+
+.command-answer { white-space: pre-wrap; }
+.command-sources { padding: 0 16px 12px 34px; }
+.command-sources li { margin-bottom: 8px; }
+@media print {
+  .sidebar, .topbar, .suite-tabs, .flex-buttons, .suite-panel button { display: none !important; }
+  .shell { display: block; }
+  .suite-panel { break-inside: avoid; }
+}

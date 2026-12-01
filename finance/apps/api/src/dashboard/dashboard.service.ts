@@ -1,8 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import {
+  ApprovalEntityType,
   ApprovalStatus,
   ExpenseStatus,
   InvoiceStatus,
+  Prisma,
+  VendorBillStatus,
   Role,
 } from '@prisma/client';
 import Decimal from 'decimal.js';
@@ -13,7 +16,7 @@ import { AuthenticatedUser } from '../common/decorators/current-user.decorator';
 export class DashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
-  private canSeeFinance(user: AuthenticatedUser): boolean {
+  private canReview(user: AuthenticatedUser): boolean {
     const roles: Role[] = [
       Role.COMPANY_OWNER,
       Role.COMPANY_ADMIN,
@@ -23,28 +26,56 @@ export class DashboardService {
     return roles.includes(user.role);
   }
 
+  private invoiceScope(user: AuthenticatedUser): Prisma.InvoiceWhereInput | null {
+    if (user.role === Role.PROJECT_MANAGER) {
+      return { project: { projectManagerId: user.userId } };
+    }
+    return this.canReview(user) && user.role !== Role.DEPARTMENT_MANAGER ? {} : null;
+  }
+
+  async getWorkspace(user: AuthenticatedUser) {
+    const tenantId = user.tenantId;
+    const invoices = this.invoiceScope(user);
+    const [summary, report, quotations, bills, journals] = await Promise.all([
+      this.getSummary(user),
+      this.getOperationalReports(user),
+      invoices && this.prisma.quote.count({ where: {
+        tenantId, ...(user.role === Role.PROJECT_MANAGER ? { project: { projectManagerId: user.userId } } : {}),
+      } }),
+      this.canReview(user) ? this.prisma.vendorBill.count({
+        where: { tenantId, status: { in: [VendorBillStatus.PENDING_APPROVAL, VendorBillStatus.APPROVED] } },
+      }) : null,
+      invoices && user.role !== Role.PROJECT_MANAGER ? this.prisma.ledgerJournal.count({ where: { tenantId } }) : null,
+    ]);
+    return { ...summary, ...report, quotations, bills, journals };
+  }
+
   /** Finance & approvals summary used by the Overview page. */
   async getSummary(user: AuthenticatedUser) {
     const now = new Date();
     const tenantId = user.tenantId;
-    const canSeeFinance = this.canSeeFinance(user);
+    const canReview = this.canReview(user);
+    const invoiceScope = this.invoiceScope(user);
+    const pending = { tenantId, status: ApprovalStatus.PENDING, ...(!canReview ? { requesterId: user.userId } : {}) };
+    const { defaultCurrency: currency } = await this.prisma.tenant.findUniqueOrThrow({
+      where: { id: tenantId }, select: { defaultCurrency: true },
+    });
+    const outstanding = { tenantId, currency, ...invoiceScope,
+      status: { in: [InvoiceStatus.SENT, InvoiceStatus.PARTIALLY_PAID, InvoiceStatus.OVERDUE] } };
 
-    const [pendingApprovals, outstandingInvoices, unreadNotificationsCount] =
+    const [pendingApprovals, outstandingInvoices, unreadNotificationsCount, receivables, pendingApprovalsCount] =
       await Promise.all([
         this.prisma.approvalRequest.findMany({
-          where: {
-            tenantId,
-            status: ApprovalStatus.PENDING,
-            ...(!canSeeFinance ? { requesterId: user.userId } : {}),
-          },
+          where: pending,
           include: { requester: { select: { id: true, fullName: true } } },
           orderBy: { createdAt: 'desc' },
           take: 10,
         }),
-        canSeeFinance
+        invoiceScope
           ? this.prisma.invoice.findMany({
               where: {
                 tenantId,
+                ...invoiceScope,
                 status: {
                   in: [
                     InvoiceStatus.SENT,
@@ -60,41 +91,48 @@ export class DashboardService {
         this.prisma.notification.count({
           where: { tenantId, recipientId: user.userId, isRead: false },
         }),
+        invoiceScope
+          ? this.prisma.invoice.aggregate({ where: outstanding, _sum: { totalAmount: true, paidAmount: true }, _count: true })
+          : Promise.resolve(null),
+        this.prisma.approvalRequest.count({ where: pending }),
       ]);
 
-    const expenseIds = pendingApprovals.map((a) => a.entityId);
-    const linkedExpenses = expenseIds.length
-      ? await this.prisma.expense.findMany({
-          where: { tenantId, id: { in: expenseIds } },
-          select: { id: true, title: true, amount: true, currency: true, category: true },
-        })
-      : [];
-    const expenseMap = new Map(linkedExpenses.map((e) => [e.id, e]));
-    const pendingWithExpense = pendingApprovals.map((a) => ({
-      ...a,
-      expense: expenseMap.get(a.entityId) ?? null,
+    const expenseIds = pendingApprovals.filter(a => a.entityType === ApprovalEntityType.EXPENSE).map(a => a.entityId);
+    const billIds = pendingApprovals.filter(a => a.entityType === ApprovalEntityType.VENDOR_BILL).map(a => a.entityId);
+    const [linkedExpenses, linkedBills] = await Promise.all([
+      expenseIds.length ? this.prisma.expense.findMany({
+        where: { tenantId, id: { in: expenseIds } },
+        select: { id: true, title: true, amount: true, currency: true, category: true },
+      }) : [],
+      billIds.length ? this.prisma.vendorBill.findMany({
+        where: { tenantId, id: { in: billIds } },
+        select: { id: true, vendorName: true, billNumber: true, totalAmount: true, currency: true },
+      }) : [],
+    ]);
+    const expenseMap = new Map(linkedExpenses.map(e => [e.id, e]));
+    const billMap = new Map(linkedBills.map(b => [b.id, b]));
+    const pendingWithDetails = pendingApprovals.map(a => ({
+      ...a, expense: expenseMap.get(a.entityId) ?? null, bill: billMap.get(a.entityId) ?? null,
     }));
 
-    const totalOutstandingAmount = outstandingInvoices
-      .reduce(
-        (acc, inv) =>
-          acc.plus(
-            new Decimal(inv.totalAmount.toString()).minus(inv.paidAmount.toString()),
-          ),
-        new Decimal(0),
-      )
-      .toFixed(2);
+    const totalOutstandingAmount = new Decimal(receivables?._sum.totalAmount?.toString() ?? '0')
+      .minus(receivables?._sum.paidAmount?.toString() ?? '0').toFixed(2);
 
     return {
       generatedAt: now.toISOString(),
+      currency,
       kpis: {
-        pendingApprovalsCount: pendingApprovals.length,
-        outstandingInvoicesCount: outstandingInvoices.length,
+        pendingApprovalsCount,
+        outstandingInvoicesCount: receivables?._count ?? 0,
         totalOutstandingAmount,
         unreadNotificationsCount,
       },
-      pendingApprovals: pendingWithExpense,
-      outstandingInvoices,
+      pendingApprovals: pendingWithDetails,
+      outstandingInvoices: outstandingInvoices.map(invoice => ({
+        id: invoice.id, clientName: invoice.clientName, invoiceNumber: invoice.invoiceNumber, dueDate: invoice.dueDate,
+        currency: invoice.currency, status: invoice.status, totalAmount: invoice.totalAmount, paidAmount: invoice.paidAmount,
+        balanceAmount: invoice.totalAmount.minus(invoice.paidAmount).toFixed(2),
+      })),
     };
   }
 
@@ -102,54 +140,51 @@ export class DashboardService {
   async getOperationalReports(user: AuthenticatedUser) {
     const tenantId = user.tenantId;
     const now = new Date();
+    const { defaultCurrency: currency } = await this.prisma.tenant.findUniqueOrThrow({
+      where: { id: tenantId }, select: { defaultCurrency: true },
+    });
 
+    const invoiceScope = this.invoiceScope(user);
     const [invoices, expenses] = await Promise.all([
-      this.prisma.invoice.findMany({
-        where: { tenantId, status: { not: InvoiceStatus.VOID } },
-        select: { totalAmount: true, paidAmount: true, status: true },
-      }),
-      this.prisma.expense.findMany({
-        where: { tenantId },
-        select: { amount: true, status: true, category: true },
+      invoiceScope ? this.prisma.invoice.aggregate({
+        where: { tenantId, currency, ...invoiceScope, status: { not: InvoiceStatus.VOID } },
+        _sum: { totalAmount: true, paidAmount: true },
+      }) : null,
+      this.prisma.expense.groupBy({
+        by: ['category', 'status'],
+        where: { tenantId, currency, ...(!this.canReview(user) ? { submittedById: user.userId } : {}) },
+        orderBy: [{ category: 'asc' }, { status: 'asc' }],
+        _sum: { amount: true },
       }),
     ]);
 
-    const sum = (values: string[]) =>
-      values.reduce((acc, v) => acc.plus(v), new Decimal(0)).toFixed(2);
-
-    const totalInvoiced = sum(invoices.map((i) => i.totalAmount.toString()));
-    const totalCollected = sum(invoices.map((i) => i.paidAmount.toString()));
-    const totalApprovedExpenses = sum(
-      expenses
-        .filter(
-          (e) =>
-            e.status === ExpenseStatus.APPROVED ||
-            e.status === ExpenseStatus.REIMBURSED,
-        )
-        .map((e) => e.amount.toString()),
-    );
-    const totalPendingExpenses = sum(
-      expenses
-        .filter((e) => e.status === ExpenseStatus.PENDING_APPROVAL)
-        .map((e) => e.amount.toString()),
-    );
-
+    const totalInvoiced = new Decimal(invoices?._sum.totalAmount?.toString() ?? '0');
+    const totalCollected = new Decimal(invoices?._sum.paidAmount?.toString() ?? '0');
+    let totalApprovedExpenses = new Decimal(0);
+    let totalPendingExpenses = new Decimal(0);
     const byCategory = new Map<string, Decimal>();
-    for (const e of expenses) {
-      byCategory.set(
-        e.category,
-        (byCategory.get(e.category) ?? new Decimal(0)).plus(e.amount.toString()),
-      );
+
+    for (const { category, status, _sum } of expenses) {
+      const amount = _sum.amount?.toString() ?? '0';
+      if (status === ExpenseStatus.APPROVED || status === ExpenseStatus.REIMBURSED) {
+        totalApprovedExpenses = totalApprovedExpenses.plus(amount);
+      } else if (status === ExpenseStatus.PENDING_APPROVAL) {
+        totalPendingExpenses = totalPendingExpenses.plus(amount);
+      }
+      byCategory.set(category, (byCategory.get(category) ?? new Decimal(0)).plus(amount));
     }
 
     return {
       generatedAt: now.toISOString(),
+      currency,
       financialSummary: {
-        totalInvoiced,
-        totalCollected,
-        totalOutstanding: new Decimal(totalInvoiced).minus(totalCollected).toFixed(2),
-        totalApprovedExpenses,
-        totalPendingExpenses,
+        ...(invoiceScope ? {
+          totalInvoiced: totalInvoiced.toFixed(2),
+          totalCollected: totalCollected.toFixed(2),
+          totalOutstanding: totalInvoiced.minus(totalCollected).toFixed(2),
+        } : {}),
+        totalApprovedExpenses: totalApprovedExpenses.toFixed(2),
+        totalPendingExpenses: totalPendingExpenses.toFixed(2),
       },
       expensesByCategory: [...byCategory.entries()].map(([category, amount]) => ({
         category,

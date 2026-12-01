@@ -18,17 +18,27 @@ class FinanceStartupError(Exception):
     pass
 
 
+def finance_enabled(requested=None):
+    if requested is not None:
+        return requested
+    return bool(os.environ.get("OPSTWIN_FINANCE_DATABASE_URL", "").strip())
+
+
 @contextmanager
 def finance_service():
-    url = os.environ.get("OPSTWIN_FINANCE_DATABASE_URL", "")
+    url = os.environ.get("OPSTWIN_FINANCE_DATABASE_URL", "").strip()
     if not url.startswith(("postgresql://", "postgres://")):
         raise FinanceStartupError("Set OPSTWIN_FINANCE_DATABASE_URL to the finance PostgreSQL connection URI.")
     node = shutil.which("node")
     api = FINANCE / "apps/api/dist/main.js"
     web = FINANCE / "apps/web/out"
     prisma = FINANCE / "node_modules/prisma/build/index.js"
-    if not node or not all(path.is_file() for path in (api, prisma, web / "index.html")):
-        raise FinanceStartupError("Build Finance first. Run npm ci, npm run generate, and npm run build in finance.")
+    if not node:
+        raise FinanceStartupError("Node.js is required for Finance. Install Node.js 22 or 24 and reopen your terminal.")
+    if not prisma.is_file():
+        raise FinanceStartupError("Finance dependencies are missing. In the finance folder, run npm ci.")
+    if not api.is_file() or not (web / "index.html").is_file():
+        raise FinanceStartupError("Finance build files are missing. In the finance folder, run npm run setup.")
 
     try:
         port = int(os.environ.get("OPSTWIN_FINANCE_PORT", "8311"))
@@ -51,7 +61,7 @@ def finance_service():
         deadline = time.monotonic() + 25
         while process.poll() is None and time.monotonic() < deadline:
             try:
-                status, _, _ = bridge.call("bridge/ready", headers={"X-OpsTwin-Bridge": secret})
+                status, _, _ = bridge.call("bridge/ready", headers={"X-OpsTwin-Bridge": secret}, timeout=1)
                 if status == 204:
                     break
             except HTTPException:

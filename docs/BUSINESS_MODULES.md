@@ -55,3 +55,7 @@ The endpoint responds with HTTP 204 when it accepts a heartbeat. The reporting s
 ## API and tests
 
 The additional authenticated routes are under `/api/v1/suite/`. The [OpenAPI contract](openapi.json) describes request fields and transitions. From the project directory, run `python -m unittest discover -s tests -p test_suite.py -v`. By default the tests use SQLite. Set `OPSTWIN_TEST_POSTGRES_URL` to a dedicated test database to exercise the same flows on PostgreSQL.
+
+## Business registers
+
+Open **Business registers** in the sidebar and use **Change register** to select a functional area. Records have search, status filters, deadlines, an individual history and role-scoped transitions. Employee leave, facility and department requests and field visits are private to their submitter and authorized reviewers. Reviewers can check the status history and send an in-app notification by changing a record status. The [catalogue matrix](MODULE_COVERAGE.md) describes the supported workflows and their limits.

@@ -199,7 +199,7 @@ async function analytics(page) {
     }
     return page.layout('<p class="suite-asof">Updated ' + esc(page.stamp(data.generated_at)) + ' · Refreshes every 15 seconds</p>' +
         metrics + projection + page.panel('Recommended actions', recommendationCards(page, data.recommendations)),
-        page.finance ? '<a class="btn secondary" href="/operations/">Finance overview</a>' : '');
+        page.finance ? page.go('Workspace overview', 'overview') : '');
 }
 
 const commands = {

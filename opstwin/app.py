@@ -14,12 +14,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import APIKeyCookie
 from fastapi.staticfiles import StaticFiles
 
+from . import audit as activity_log
 from . import crm, dashboard, models, platform, suite
 from . import responses as schema
 from .db import Database
 from .security import Identity
 from .suite.documents import JSON_LIMIT
-from .suite.workflow import dispatch as run_workflow
+from .suite.workflow import convert_project
 
 STATIC = Path(__file__).with_name("static")
 Limit = Annotated[int, Query(ge=1, le=100)]
@@ -62,7 +63,7 @@ def create_app(database_url=None, demo=None, *, allow_registration=None, origin=
         db.migrate()
         yield
 
-    app = FastAPI(title="Infiniti OpsTwin", version="1.4.0",
+    app = FastAPI(title="Infiniti OpsTwin", version="1.8.0",
                   description="Cookie-authenticated workspace, CRM and business operations API.",
                   lifespan=lifespan, docs_url=None, redoc_url=None)
     api = APIRouter(prefix="/api/v1", responses={
@@ -89,9 +90,9 @@ def create_app(database_url=None, demo=None, *, allow_registration=None, origin=
                                     "frame-ancestors 'none'; form-action 'self'")
         response.headers.update({
             "X-Content-Type-Options": "nosniff",
-            "X-Frame-Options": "DENY",
             "Referrer-Policy": "no-referrer",
         })
+        response.headers.setdefault("X-Frame-Options", "DENY")
         if request.url.path.startswith("/api/") or request.url.path == "/":
             response.headers["Cache-Control"] = "no-store"
         return response
@@ -248,14 +249,11 @@ def create_app(database_url=None, demo=None, *, allow_registration=None, origin=
             who = platform.accept_invite(tx, form)
             return open_session(response, tx, who, request.cookies.get(platform.COOKIE))
 
-    @api.get("/audit", response_model=schema.Page[schema.Event], tags=["Workspaces"])
+    @api.get("/audit", response_model=schema.AuditPage, tags=["Workspaces"])
     def audit(auth: Auth, limit: Limit = 25, offset: Offset = 0):
         tx, who = auth
         crm.require(who.can("audit.read"))
-        return crm.page(tx, "a.id, a.action, a.detail, a.created_at, u.name AS actor_name",
-                        "FROM activity a JOIN users u ON u.id = a.actor_id",
-                        "a.organization_id = ?", (who.organization_id,),
-                        "a.created_at DESC, a.id", limit, offset)
+        return activity_log.workspace_activity(tx, who, finance, limit, offset)
 
     @api.get("/dashboard", response_model=schema.Dashboard, tags=["CRM"])
     def overview(auth: Auth):
@@ -357,10 +355,7 @@ def create_app(database_url=None, demo=None, *, allow_registration=None, origin=
         responses={200: {"description": "Project already exists", "model": schema.Project}},
     )
     def convert(lead_id: UUID, form: models.ProjectInput, response: Response, auth: Auth):
-        project, created = crm.convert(*auth, lead_id, form)
-        if created:
-            run_workflow(*auth, "Project created", project["id"], project["name"],
-                         f"planning?project={project['id']}", project_id=project["id"])
+        project, created = convert_project(*auth, lead_id, form)
         response.status_code = 201 if created else 200
         return project
 
@@ -387,9 +382,16 @@ def create_app(database_url=None, demo=None, *, allow_registration=None, origin=
 
     @app.get("/", include_in_schema=False)
     def index():
-        return FileResponse(STATIC / "index.html")
+        headers = {}
+        if finance:
+            headers["Content-Security-Policy"] = (
+                "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+                "font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; "
+                "frame-ancestors 'none'; form-action 'self'"
+            )
+        return FileResponse(STATIC / "index.html", headers=headers)
 
-    suite.mount(api, Auth, db)
+    suite.mount(api, Auth, db, finance)
     app.include_router(api)
     if finance:
         finance.mount(app, db)

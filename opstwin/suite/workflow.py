@@ -49,6 +49,7 @@ def dispatch(tx, who, event, key, title, route, *, project_id=None):
                 add(tx, who, "project_tasks", project_id=project_id, title=f"Review {title}"[:120],
                     notes=f"Created automatically after {event.lower()}.", status="Open",
                     assignee_id=recipient, created_at=timestamp())
+                crm.activity(tx, who, "Project task created by workflow", str(project_id))
                 notice(tx, who, recipient, "Project task assigned", title, f"planning?project={project_id}")
             else:
                 outcome = "Skipped: no linked project"
@@ -63,6 +64,14 @@ def dispatch(tx, who, event, key, title, route, *, project_id=None):
             outcome=outcome, created_at=timestamp())
     return reviewer
 
+
+
+def convert_project(tx, who, lead_id, form):
+    project, created = crm.convert(tx, who, lead_id, form)
+    if created:
+        dispatch(tx, who, "Project created", project["id"], project["name"],
+                 f"planning?project={project['id']}", project_id=project["id"])
+    return project, created
 
 def rule_values(tx, who, form):
     member(tx, who, form.recipient_id)

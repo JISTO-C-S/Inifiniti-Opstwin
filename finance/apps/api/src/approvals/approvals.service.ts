@@ -82,8 +82,14 @@ export class ApprovalsService {
     if (!existing) {
       throw new NotFoundException('Approval rule not found');
     }
-    await this.prisma.approvalRule.delete({ where: { id } });
-    return { deleted: true };
+    return this.prisma.$transaction(async tx => {
+      await tx.approvalRule.delete({ where: { id } });
+      await this.auditService.log({
+        tenantId: user.tenantId, actorId: user.userId, action: 'APPROVAL_RULE_DELETED',
+        entityType: 'APPROVAL_RULE', entityId: id,
+      }, tx);
+      return { deleted: true };
+    });
   }
 
   private async resolveChainForEntity(

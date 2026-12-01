@@ -7,6 +7,7 @@
     "apps/*"
   ],
   "scripts": {
+    "setup": "npm run generate && npm run build",
     "build": "npm run build --workspace=apps/api && npm run build --workspace=apps/web",
     "test": "npm test --workspace=apps/api",
     "generate": "npm run prisma:generate --workspace=apps/api"

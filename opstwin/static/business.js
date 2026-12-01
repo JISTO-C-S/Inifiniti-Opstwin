@@ -1,8 +1,23 @@
 import { button, date, empty, esc, field, heading, money, pill, select, table, textarea, target } from './ui.js';
 import { renderOperations } from './business-operations.js';
 import { renderWorkspace } from './business-workspace.js';
+import { renderFinanceSetup, renderRegisters } from './business-registers.js';
+
+import { renderRuntime, renderStrategy } from './business-strategy.js';
+import { renderCommand } from './business-command.js';
+import { renderSpecialist } from './business-specialist.js';
+import { renderGrowth } from './business-growth.js';
+import { renderProspects } from './business-prospects.js';
 
 const descriptions = {
+    specialist: ['Specialist agents', 'Manage tenders, customer success, product pricing and accounting operations.'],
+    growth: ['Growth agents', 'Manage target accounts, inbound demand, deal strategy and channel partners.'],
+    runtime: ['Agent Orchestration & Runtime', 'Plan and run approved workflows with step limits, approvals and execution traces.'],
+    strategy: ['Business Strategy & Growth Intelligence', 'Connect evidence, scenarios and measurable objectives to assigned initiatives.'],
+    command: ['AI Business Command Centre', 'Track KPIs, review exceptions and follow management actions to closure.'],
+    prospects: ['Prospect workflows', 'Qualify prospects, review outreach and hand confirmed replies to CRM.'],
+    registers: ['Business registers', 'Manage department records, reviews and deadlines.'],
+    'finance-setup': ['Finance & Approvals', 'Manage invoices, expenses and approval requests.'],
     people: ['HR & People', 'Manage recruitment, employee records, attendance and payroll.'],
     planning: ['Project planning', 'Track tasks, milestones, deadlines and resource assignments.'],
     inventory: ['Inventory', 'Manage stock, suppliers, warehouses and purchase orders.'],
@@ -22,9 +37,14 @@ export const itRoles = [...admins, 'it_manager'];
 
 export function businessPermitted(view, profile) {
     if (!profile || !Object.hasOwn(descriptions, view)) return false;
+    if (view === 'specialist') return profile.permissions.includes('crm.write') || profile.role === 'finance_user';
+    if (view === 'growth') return profile.permissions.includes('crm.write') || profile.role === 'finance_user';
+    if (view === 'strategy') return [...admins, 'sales_manager', 'project_manager', 'finance_user', 'department_manager'].includes(profile.role);
+    if (view === 'runtime') return [...admins, 'sales_manager', 'project_manager', 'finance_user', 'department_manager',
+        'hr_manager', 'inventory_manager', 'it_manager'].includes(profile.role);
     if (view === 'inventory') return [...admins, 'inventory_manager'].includes(profile.role);
     if (view === 'workflows') return admins.includes(profile.role);
-    if (view === 'sales-orders') return profile.permissions.includes('crm.write');
+    if (view === 'sales-orders' || view === 'prospects') return profile.permissions.includes('crm.write');
     return true;
 }
 
@@ -49,9 +69,16 @@ function formField(spec) {
         const options = [['', spec.required ? 'Choose an option' : (spec.emptyLabel || 'None')], ...spec.choices];
         return select(spec.label, spec.name, options, spec.value, { attrs: spec.required ? 'required' : '', wide: spec.wide });
     }
-    if (spec.type === 'textarea') return textarea(spec.label, spec.name, spec.value, spec.required);
-    const attrs = spec.step ? 'step="' + spec.step + '"' : '';
+    if (spec.type === 'textarea') return textarea(spec.label, spec.name, spec.value, spec.required, spec.max);
     const { name, label, ...options } = spec;
+    const attributes = spec.step ? [['step', spec.step]] : [];
+    if (spec.type === 'number') {
+        if (spec.min != null) attributes.push(['min', spec.min]);
+        if (spec.max != null) attributes.push(['max', spec.max]);
+        delete options.min;
+        delete options.max;
+    }
+    const attrs = attributes.map(([key, value]) => key + '="' + esc(value) + '"').join(' ');
     return field(label, name, { ...options, attrs });
 }
 
@@ -213,7 +240,15 @@ class BusinessPage {
         this.actions = new Map();
         const current = ++this.sequence;
         try {
-            const html = await renderOperations(this) ?? await renderWorkspace(this);
+            const html = this.view === 'command' ? await renderCommand(this) :
+                this.view === 'runtime' ? await renderRuntime(this) :
+                this.view === 'strategy' ? await renderStrategy(this) :
+                this.view === 'specialist' ? await renderSpecialist(this) :
+                this.view === 'growth' ? await renderGrowth(this) :
+                this.view === 'prospects' ? await renderProspects(this) :
+                this.view === 'registers' ? await renderRegisters(this) :
+                this.view === 'finance-setup' ? renderFinanceSetup(this) :
+                    await renderOperations(this) ?? await renderWorkspace(this);
             if (this.main.isConnected && this.sequence === current) this.main.innerHTML = html;
         } catch (error) {
             this.actions = prior;

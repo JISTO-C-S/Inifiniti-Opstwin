@@ -11,6 +11,11 @@ import { DashboardService } from './dashboard.service';
 export class DashboardController {
   constructor(private readonly dashboardService: DashboardService) {}
 
+  @Get('workspace')
+  getWorkspace(@CurrentUser() user: AuthenticatedUser) {
+    return this.dashboardService.getWorkspace(user);
+  }
+
   @Get('summary')
   @ApiOperation({
     summary: 'Get pending approvals, outstanding invoices and finance KPIs',

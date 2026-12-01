@@ -42,6 +42,8 @@ model Tenant {
   approvalRequests ApprovalRequest[]
   notifications    Notification[]
   auditEvents      AuditEvent[]
+  ledgerAccounts   LedgerAccount[]
+  ledgerJournals   LedgerJournal[]
 }
 
 model User {
@@ -277,6 +279,7 @@ model Invoice {
   tenantId       String        @db.Uuid
   projectId      String?       @db.Uuid
   invoiceNumber  String        @db.VarChar(60)
+  sourceSalesOrderId String?   @db.Uuid
   clientName     String        @db.VarChar(150)
   clientEmail    String?       @db.VarChar(255)
   status         InvoiceStatus @default(DRAFT)
@@ -300,6 +303,7 @@ model Invoice {
   payments PaymentRecord[]
 
   @@unique([tenantId, invoiceNumber])
+  @@unique([tenantId, sourceSalesOrderId])
   @@unique([tenantId, idempotencyKey])
   @@index([tenantId, status])
   @@index([tenantId, dueDate])
@@ -619,4 +623,59 @@ model Notification {
 
   @@index([tenantId, recipientId, isRead])
   @@index([tenantId, createdAt])
+}
+
+
+enum LedgerAccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  REVENUE
+  EXPENSE
+}
+
+model LedgerAccount {
+  id        String            @id @default(uuid()) @db.Uuid
+  tenantId  String            @db.Uuid
+  code      String            @db.VarChar(30)
+  name      String            @db.VarChar(120)
+  type      LedgerAccountType
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lines  LedgerLine[]
+
+  @@unique([tenantId, code])
+  @@unique([tenantId, id])
+}
+
+model LedgerJournal {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  reference String   @db.VarChar(80)
+  memo      String   @db.VarChar(200)
+  currency  String   @db.VarChar(3)
+  postedOn  DateTime @db.Date
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lines  LedgerLine[]
+
+  @@unique([tenantId, reference])
+  @@unique([tenantId, id])
+  @@index([tenantId, currency, postedOn])
+}
+
+model LedgerLine {
+  id        String  @id @default(uuid()) @db.Uuid
+  tenantId  String  @db.Uuid
+  journalId String  @db.Uuid
+  accountId String  @db.Uuid
+  debit     Decimal @db.Decimal(14, 2)
+  credit    Decimal @db.Decimal(14, 2)
+
+  journal LedgerJournal @relation(fields: [tenantId, journalId], references: [tenantId, id], onDelete: Cascade)
+  account LedgerAccount @relation(fields: [tenantId, accountId], references: [tenantId, id])
+
+  @@index([tenantId, journalId])
+  @@index([tenantId, accountId])
 }

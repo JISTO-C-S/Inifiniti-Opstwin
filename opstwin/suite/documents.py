@@ -142,6 +142,7 @@ def mount(api, Auth):
         if not existing:
             tx.execute("INSERT INTO document_shares (organization_id, document_id, user_id) VALUES (?, ?, ?)",
                        (who.organization_id, item["id"], recipient))
+            crm.activity(tx, who, "Document shared", str(key))
             notice(tx, who, recipient, "Document shared", item["title"], f"documents?document={key}")
         return {"status": "shared"}
 
@@ -150,8 +151,10 @@ def mount(api, Auth):
         tx, who = auth
         item = document(tx, who, key)
         owned(who, item)
-        tx.execute("DELETE FROM document_shares WHERE organization_id = ? AND document_id = ? AND user_id = ?",
+        result = tx.execute("DELETE FROM document_shares WHERE organization_id = ? AND document_id = ? AND user_id = ?",
                    (who.organization_id, item["id"], str(recipient)))
+        if result.rowcount:
+            crm.activity(tx, who, "Document share revoked", str(key))
 
     @api.post("/suite/documents/{key}/versions/{number}/submit", tags=["Documents"])
     def submit(key: UUID, number: int, form: ReviewRequest, auth: Auth):
@@ -167,6 +170,7 @@ def mount(api, Auth):
         update(tx, who, "document_versions", current["id"], reviewer_id=reviewer, status="In review")
         if reviewer == explicit:
             notice(tx, who, reviewer, "Document review requested", item["title"], f"documents?document={key}")
+        crm.activity(tx, who, "Document submitted for review", str(key))
         return {"status": "In review"}
 
     @api.post("/suite/documents/{key}/versions/{number}/decision", tags=["Documents"])

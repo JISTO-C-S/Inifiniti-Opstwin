@@ -109,3 +109,20 @@ Once the lead is Won, `POST /leads/{lead_id}/convert` accepts an optional `name`
 ## Business modules
 
 HR, project planning, inventory, sales orders, workflows, communication, analytics, documents, IT and the workspace assistant are under `/api/v1/suite/`. See [Business modules](BUSINESS_MODULES.md) for flows and [OpenAPI](openapi.json) for request and response shapes. An IT monitor uses its own heartbeat token to report health.
+
+
+## Agent Orchestration and Business Strategy
+
+- `GET /suite/runtime` returns the registered workflows, scoped run list and runtime metrics. `POST /suite/runtime/runs` accepts an idempotent request ID and a request matching a registered intent. Run endpoints under `/suite/runtime/runs/{id}` support inspection, advance, independent review, pause and stop. Advance requires the current `expected_steps` value. An owner or admin can set the workspace switch with `PUT /suite/runtime/policy`.
+- `/suite/strategy/objectives` lists and creates objectives. Individual objectives support evidence, scenarios, key results, a management decision and initiative proposals. Observations are recorded at `/suite/strategy/results/{id}/observation` and outcomes at `/suite/strategy/initiatives/{id}/outcome`. Initiative activation is handled by the runtime.
+- Use the [strategy and runtime guide](STRATEGY_AND_RUNTIME.md) for role rules, metrics and a walkthrough. Payloads are available in [OpenAPI](openapi.json).
+
+
+## Revenue growth workflows
+
+Use `/suite/prospects/imports` and `/suite/prospects/metrics` for approved-provider intake and qualification KPIs. The prospect run exposes routing, connector dispatch and internal follow-up. Account, campaign, deal and partner records live at `/suite/growth/{kind}`. Individual records provide a brief, revisioned review events and stage transitions. See [Growth agents](GROWTH_AGENTS.md) for the approval rules and connector contract.
+
+
+## Specialist workflows
+
+The module routes are under `/suite/specialist`. Use `/{kind}` to list and create records and `/{kind}/{id}` for revisioned evidence and stage transitions. The `/pack` resource assembles review evidence. Tenders also offer a permission-checked `/bundle` ZIP. Source checks, imports and authorised feed requests live under `/tender-sources`. Finance exposes ageing, bank CSV import, independent event approval and ledger posting. See [Specialist agents](SPECIALIST_AGENTS.md) for the workflow and examples.

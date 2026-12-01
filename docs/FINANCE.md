@@ -2,7 +2,7 @@
 
 ## Connect PostgreSQL
 
-The CRM and Finance stores are independent. Your existing local Core database is `data/opstwin-live.db`. The finance service runs its included Prisma migrations against the PostgreSQL schema in `OPSTWIN_FINANCE_DATABASE_URL`.
+The CRM and Finance stores are independent. Your existing local Core database is `data/opstwin-live.db`. The finance service runs its included Prisma migrations against the PostgreSQL schema in `OPSTWIN_FINANCE_DATABASE_URL`. A fresh Git checkout needs `npm ci --include=dev --prefix finance` and `npm run setup --prefix finance` from the project root.
 
 ### Local PostgreSQL
 
@@ -30,11 +30,12 @@ A prior standalone Finance installation uses its own user and workspace IDs. Thi
 | Area | Workflow |
 | --- | --- |
 | Finance overview | See collections, overdue balances, approval requests and unread notifications |
-| Quotes | Create an estimate linked to a CRM project and convert it to an invoice |
+| Quotes and Sales orders | Convert a project-linked quotation to an invoice. In **Invoices**, choose **Invoice a sales order** to prepare a draft from a confirmed order. |
 | Invoices | Add line items, record full or partial payments, use tax codes, check overdue invoices, and import or export CSV |
 | Expenses and vendor bills | Create drafts, submit for approval and record reimbursements or vendor payments |
 | Approvals | Configure approval steps, approve or reject with a reason, and review the decision history |
-| Notifications | See assignments and approval decisions through the Finance bell |
+| General Ledger | Create accounts, post balanced journals, and view a trial balance by currency and posting date |
+| Notifications | See assignments and approval decisions in Finance notifications |
 
 An employee can submit an expense and a separate authorized person can approve it. The same account cannot approve its own request. Use an owner and a Finance User in separate browser sessions to test this. If the decision is denied, check the current approval step and the reviewer's role.
 
@@ -45,12 +46,29 @@ The launcher starts FastAPI and one loopback NestJS service. The browser uses on
 | Path | Purpose |
 | --- | --- |
 | `/` | Sign-in and Core CRM |
-| `/operations/` | Finance & Approvals |
+| `/#overview` | Unified workspace and Finance overview |
+| `/#finance-invoices` | Invoices inside the main workspace |
+| `/operations/?tab=quotes` | Redirects to the equivalent workspace view |
 | `/api/operations/session` | Current Finance session profile |
 | `/api/operations/project-options` | Search allowed CRM projects |
+| `/api/operations/sales-orders` | Search billable sales orders and prepare drafts at `/{order_id}/invoice` |
 | `/api/operations/finance/*` | Finance records, tax codes and payments |
 | `/api/operations/approvals/*` | Approval requests, rules and decisions |
 | `/api/operations/dashboard/*` | Summary and reports |
 | `/api/operations/notifications/*` | Notifications for the active user |
 
 The included Render blueprint deploys the Core CRM service. The complete launcher was tested against PostgreSQL with both applications running locally.
+
+## Sales order to invoice
+
+In Core, mark a lead Won and create and confirm its sales order. When the deal has a project, the invoice copies its project link. In Finance, an Owner, Admin or Finance User can choose **Invoices → Invoice a sales order**, select a confirmed or fulfilled order with a positive amount, and enter a due date. OpsTwin creates one draft per workspace and source order. Retrying the same conversion returns that invoice. The draft uses the deal's currency and a line with the order amount. Review taxes and terms before moving it to Sent. Dashboard total amounts show workspace-currency amounts. Individual invoice rows show the invoice's currency.
+
+## General Ledger
+
+Choose **General ledger** in the sidebar's **Finance** group as a Company Owner, Company Admin or Finance User. Create an Asset account called Bank with code `1000` and a Revenue account called Services with code `4000`. Post a test journal with two lines. Debit Bank `100.50` and credit Services `100.50`. The report shows both account balances and the posting. The same reference cannot be posted twice in a workspace. Journal posting records an audit event.
+
+Journals use the active workspace's default currency at the time of posting. The currency filter keeps balances in different currencies separate. To correct a posting, create a new reversing journal with a unique reference. The ledger presently uses manual journals. Invoice and bill events are recorded in their operational modules. Period close, bank reconciliation, statutory reports and automated posting remain catalogue requirements.
+
+## Hosted use
+
+The hosted launcher can start Finance when `OPSTWIN_FINANCE_DATABASE_URL` is configured and the host has both Python and Node.js plus the built Finance files. The included Render blueprint still provisions Core. Use the local combined run to validate a new Finance schema before changing a hosted deployment.

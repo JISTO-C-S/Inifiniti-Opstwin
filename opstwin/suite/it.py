@@ -86,6 +86,7 @@ def mount(api, Auth, db):
         tx, who = auth
         crm.require(who.role in IT)
         key = add(tx, who, "it_assets", **asset_values(tx, who, form))
+        crm.activity(tx, who, "IT asset added", form.asset_tag)
         return get(tx, who, "it_assets", key)
 
     @api.put("/suite/it/assets/{key}", tags=["IT"])
@@ -94,6 +95,7 @@ def mount(api, Auth, db):
         crm.require(who.role in IT)
         get(tx, who, "it_assets", key, "Asset")
         update(tx, who, "it_assets", key, **asset_values(tx, who, form))
+        crm.activity(tx, who, "IT asset updated", str(key))
         return get(tx, who, "it_assets", key)
 
     @api.post("/suite/it/tickets", status_code=201, tags=["IT"])
@@ -108,6 +110,7 @@ def mount(api, Auth, db):
         key = add(tx, who, "it_tickets", title=form.title, details=form.details, priority=form.priority,
                   asset_id=asset_id, requester_id=who.user_id, status="Open", created_at=now, updated_at=now)
         dispatch(tx, who, "IT ticket opened", key, "An IT request is waiting", "it?tab=tickets")
+        crm.activity(tx, who, "IT ticket opened", str(key))
         return get(tx, who, "it_tickets", key)
 
     @api.patch("/suite/it/tickets/{key}", tags=["IT"])
@@ -125,6 +128,7 @@ def mount(api, Auth, db):
         if assignee != current["assignee_id"]:
             notice(tx, who, assignee, "IT ticket assigned", current["title"], "it?tab=tickets")
         notice(tx, who, current["requester_id"], f"IT ticket {form.status.lower()}", current["title"], "it?tab=tickets")
+        crm.activity(tx, who, "IT ticket updated", f"{key} · {form.status}")
         return get(tx, who, "it_tickets", key)
 
     @api.post("/suite/it/monitors", status_code=201, tags=["IT"])
@@ -134,6 +138,7 @@ def mount(api, Auth, db):
         secret = token()
         key = add(tx, who, "it_monitors", name=form.name, interval_seconds=form.interval_seconds,
                   secret_hash=token_hash(secret))
+        crm.activity(tx, who, "IT monitor added", form.name)
         return {"id": key, "token": secret, "path": f"/api/v1/suite/it/heartbeat/{who.organization_id}/{key}"}
 
     @api.post("/suite/it/monitors/{key}/rotate", tags=["IT"])
@@ -143,6 +148,7 @@ def mount(api, Auth, db):
         get(tx, who, "it_monitors", key, "Monitor")
         secret = token()
         update(tx, who, "it_monitors", key, secret_hash=token_hash(secret))
+        crm.activity(tx, who, "IT monitor token rotated", str(key))
         return {"id": str(key), "token": secret, "path": f"/api/v1/suite/it/heartbeat/{who.organization_id}/{key}"}
 
     @api.post("/suite/it/heartbeat/{organization_id}/{key}", status_code=204, tags=["IT"])

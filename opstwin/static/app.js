@@ -1,4 +1,5 @@
 import { businessPermitted, isBusinessView, renderBusiness } from './business.js';
+import { departmentOverview, financeOverview } from './workspace-overview.js';
 import { icon } from './icons.js';
 import {
     logo, roles, stages, customerStatuses, currencies, followKinds, navGroups, titles, labels, esc,
@@ -17,6 +18,14 @@ const crm = () => can('crm.write');
 const projectAccess = () => ['project.all', 'project.assigned', 'project.own'].some(can);
 const zone = () => state.profile.workspace.timezone;
 const activeWorkspace = () => state.profile?.workspace.id;
+const financeManagers = ['owner', 'admin', 'finance_user'];
+const financeRoutes = {
+    'finance-quotes': [...financeManagers, 'project_manager'],
+    'finance-invoices': [...financeManagers, 'project_manager'],
+    'finance-vendor-bills': [...financeManagers, 'department_manager'],
+    'finance-ledger': financeManagers,
+    'finance-expenses': null, 'finance-approvals': null, 'finance-notifications': null,
+};
 const rowData = value => `data-id="${esc(value)}"`;
 const recData = (kind, key) => `${rowData(key)} data-kind="${esc(kind)}"`;
 const listChoices = {
@@ -42,20 +51,20 @@ class ApiError extends Error {
     }
 }
 
-async function api(path, { method = 'GET', body, query, signal } = {}) {
+async function api(path, { method = 'GET', body, query, signal, prefix = '/api/v1' } = {}) {
     const suffix = query && Object.entries(query).some(([, value]) => value !== '' && value != null) ?
         '?' + new URLSearchParams(Object.entries(query).filter(([, value]) => value !== '' && value != null)) : '';
     const headers = { Accept: 'application/json' };
     if (activeWorkspace()) headers['X-Workspace-ID'] = activeWorkspace();
     if (method !== 'GET') headers['X-OpsTwin-Request'] = '1';
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const response = await fetch('/api/v1' + path + suffix, {
+    const response = await fetch(prefix + path + suffix, {
         method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal,
     });
     if (response.status === 204) return undefined;
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-        const error = new ApiError(typeof data.detail === 'string' ? data.detail : 'The server could not complete the request.', response.status);
+        const error = new ApiError(typeof data.detail === 'string' ? data.detail : typeof data.message === 'string' ? data.message : 'The server could not complete the request.', response.status);
         if (error.status === 401 && state.profile && !path.startsWith('/auth/')) {
             state.profile = null;
             state.authMode = 'login';
@@ -128,6 +137,11 @@ function renderAuth() {
 }
 
 function permitted(view) {
+    if (view === 'finance-setup') return !!state.profile && !state.config.finance;
+    if (Object.hasOwn(financeRoutes, view)) {
+        const roles = financeRoutes[view];
+        return !!state.config.finance && !!state.profile && (!roles || roles.includes(state.profile.role));
+    }
     if (isBusinessView(view)) return businessPermitted(view, state.profile);
     if (['leads', 'customers', 'followups'].includes(view)) return crm();
     if (view === 'projects') return projectAccess();
@@ -174,14 +188,10 @@ function setProfile(profile) {
 }
 
 function sideNav(view) {
-    const financeLink = state.config.finance ? '<div class="nav-group"><p class="nav-label">FINANCE</p>' +
-        '<a class="nav-link" href="/operations/">' + icon('folder-kanban', 16) +
-        '<span class="nav-name">Finance &amp; Approvals</span></a></div>' : '';
     return navGroups.map(([group, entries]) => {
         const visible = entries.filter(([key]) => permitted(key));
         if (!visible.length) return '';
-        const prefix = group === 'BUSINESS' ? financeLink : '';
-        return prefix + `<div class="nav-group"><p class="nav-label">${group}</p>${visible.map(([key, text, glyph]) => `<button type="button" class="nav-link" data-action="nav" ${target(key)} ${key === view ? 'aria-current="page"' : ''}>
+        return `<div class="nav-group"><p class="nav-label">${group}</p>${visible.map(([key, text, glyph]) => `<button type="button" class="nav-link" data-action="nav" ${target(key)} ${key === view ? 'aria-current="page"' : ''}>
             ${icon(glyph, 16)}<span class="nav-name">${text}</span>${key === 'followups' && state.overdue ? `<span class="nav-count">${state.overdue}</span>` : ''}</button>`).join('')}</div>`;
     }).join('');
 }
@@ -240,8 +250,25 @@ async function render() {
     const main = app.querySelector('#main');
     try {
         if (view === 'overview') {
-            const data = await api('/dashboard');
-            if (renderId === state.renderId && main.isConnected) { main.innerHTML = overview(data); setOverdue(data.overdue); }
+            const finance = state.config.finance ? api('/dashboard/workspace', { prefix: '/api/operations' })
+                .catch(error => ({ error: error.message })) : null;
+            const [core, departments] = await Promise.all([
+                api('/dashboard'),
+                api('/suite/workspace-overview').catch(error => ({ error: error.message })),
+            ]);
+            if (renderId !== state.renderId || !main.isConnected) return;
+            main.innerHTML = overview(core, departments, Boolean(finance));
+            setOverdue(core.overdue);
+            if (finance) {
+                const summary = await finance;
+                if (renderId === state.renderId && main.isConnected) {
+                    main.querySelector('#finance-overview').innerHTML = financeOverview(summary, permitted, zone());
+                }
+            }
+        } else if (Object.hasOwn(financeRoutes, view)) {
+            main.classList.add('finance-page');
+            const params = new URLSearchParams({ tab: view.slice('finance-'.length), workspace: activeWorkspace() });
+            main.innerHTML = `<iframe class="finance-frame" title="${esc(titles[view])}" src="/operations/content/?${esc(params.toString())}"></iframe>`;
         } else if (isBusinessView(view)) {
             await renderBusiness(view, main, {
                 api, query: { ...state.query }, profile: state.profile, finance: state.config.finance, navigate, permitted,
@@ -269,7 +296,7 @@ async function render() {
     }
 }
 
-function overview(data) {
+function overview(data, departments, showFinance) {
     const stamp = date(Date.now(), zone(), { weekday: 'short', year: 'numeric' });
     const greeting = `Welcome back, ${state.profile.user.name.split(/\s+/)[0]}`;
     const header = heading('Overview', 'Your workspace at a glance.', `<span class="date-chip">${icon('calendar-days', 15)}${esc(stamp)}</span>`);
@@ -279,21 +306,27 @@ function overview(data) {
         <div class="hero-body"><h2>${esc(greeting)}</h2>
         <p>${crm() ? 'Keep leads, customer follow-ups and project handoffs on track.' : 'You’re signed in to your company workspace.'}</p>
         ${crm() ? button('Add lead', 'new-lead', { glyph: 'plus', look: 'hero-btn' }) : ''}</div></section>`;
-    if (!crm()) return header + hero + (projectAccess() ?
-        `<section class="card table-panel">${cardHead('Assigned projects', '', smallLink('View projects', 'nav', target('projects')))}${projectTable(data.projects.items)}</section>` :
-        `<section class="card">${empty('Workspace access', 'Your administrator manages the modules you can access.', 'key-round')}</section>`);
+    const projects = projectAccess() ?
+        `<section class="card table-panel overview-section">${cardHead('Projects', 'Recently updated projects',
+            smallLink('View projects', 'nav', target('projects')))}${projectTable(data.projects.items)}</section>` : '';
+    const operational = departments.error ?
+        `<section class="card">${empty('Business metrics could not load', departments.error, 'circle-alert')}</section>` :
+        departmentOverview(departments, permitted);
+    const financePanel = showFinance ? `<div id="finance-overview"><section class="overview-section">
+        <h2>Finance &amp; Approvals</h2><div class="card">${empty('Loading Finance…', '', 'clock-3')}</div></section></div>` : '';
+    if (!crm()) return header + hero + financePanel + projects + operational;
     const closed = data.won + data.lost;
     return header + hero + `<section class="metrics" aria-label="CRM metrics">
         ${metric('Open leads', data.open_leads, 'New and contacted', 'target', '', 'leads?stage=Open')}
         ${metric('Customers', data.customers, 'Across all customer statuses', 'users', 'blue', 'customers')}
         ${metric('Won deals', data.won, closed ? `${Math.round(data.won / closed * 100)}% of closed leads` : 'Among closed leads', 'circle-check', 'green', 'leads?stage=Won')}
         ${metric('Overdue follow-ups', data.overdue, 'Past their due date', 'clock-3', 'amber', 'followups?state=Overdue')}
-        </section>${actionQueue(data.lead_attention)}<div class="overview-grid">
+        </section>${financePanel}${actionQueue(data.lead_attention)}<div class="overview-grid">
         <section class="card">${cardHead('Lead pipeline', 'Lead count by status', smallLink('View leads', 'nav', target('leads')))}${leadPipeline(data)}</section>
         <section class="card">${cardHead('Upcoming follow-ups', 'Overdue and due within the next 7 days', smallLink('View all', 'nav', target('followups?state=Open')))}
         <div class="follow-list">${followRows(data.upcoming, zone(), true)}</div></section></div>
         <section class="card table-panel">${cardHead('Recent leads', 'Most recently updated opportunities', smallLink('All leads', 'nav', target('leads')))}
-        ${leadTable(data.recent, zone(), true)}</section>`;
+        ${leadTable(data.recent, zone(), true)}</section>${projects}${operational}`;
 }
 
 function actionQueue(counts) {
@@ -308,6 +341,7 @@ function actionQueue(counts) {
 }
 
 function listAction(view) {
+    if (view === 'audit') return button('Refresh activity', 'refresh', { look: 'secondary' });
     if (view === 'leads') return button('Add lead', 'new-lead', { glyph: 'plus', look: 'primary' });
     if (view === 'customers') return button('Add customer', 'new-customer', { glyph: 'plus', look: 'primary' });
     return '';
@@ -348,7 +382,8 @@ async function refreshList() {
             return refreshList();
         }
         state.list = result;
-        slot.innerHTML = ({
+        const warning = result.finance_unavailable ? '<p class="audit-notice" role="status">Finance activity is temporarily unavailable. Showing workspace activity.</p>' : '';
+        slot.innerHTML = warning + ({
             leads: () => leadTable(result.items, zone(), false, query.attention ? 'No leads in this action category' : 'No leads yet'),
             customers: () => customerTable(result.items),
             followups: () => followTable(result.items),
@@ -998,6 +1033,13 @@ document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') refreshOverdue();
 });
 setInterval(refreshOverdue, 60_000);
+setInterval(() => {
+    const slot = document.querySelector('#list-results');
+    if (state.profile && state.route?.view === 'audit' && !state.query.offset &&
+        !modal.open && document.visibilityState === 'visible' && slot && !slot.classList.contains('loading')) {
+        refreshList();
+    }
+}, 15_000);
 
 async function init() {
     try {

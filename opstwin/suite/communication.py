@@ -51,6 +51,16 @@ class Meeting(Form):
         return value
 
 
+def save_meeting(tx, who, form):
+    key = crm.record_id()
+    link = form.join_url or f"https://meet.jit.si/InfinitiOpsTwin-{key}"
+    tx.execute("""INSERT INTO team_meetings (id, organization_id, title, starts_at, host_id, join_url, duration_minutes)
+                  VALUES (?, ?, ?, ?, ?, ?, ?)""",
+               (key, who.organization_id, form.title, timestamp(form.starts_at), who.user_id, link, form.duration_minutes))
+    crm.activity(tx, who, "Meeting scheduled", form.title)
+    return get(tx, who, "team_meetings", key)
+
+
 def mount(api, Auth):
     @api.get("/suite/communication/channels", tags=["Communication"])
     def channels(auth: Auth, offset: Slice = 0):
@@ -62,6 +72,7 @@ def mount(api, Auth):
         tx, who = auth
         crm.require(who.role in ADMIN or who.role == "department_manager")
         key = add(tx, who, "team_channels", **form.model_dump())
+        crm.activity(tx, who, "Communication channel created", form.name)
         return get(tx, who, "team_channels", key)
 
     @api.get("/suite/communication/channels/{key}/messages", tags=["Communication"])
@@ -79,6 +90,7 @@ def mount(api, Auth):
         channel = get(tx, who, "team_channels", key, "Channel")
         item = add(tx, who, "team_messages", channel_id=channel["id"], user_id=who.user_id,
                    body=form.body, created_at=timestamp())
+        crm.activity(tx, who, "Channel message posted", channel["name"])
         return get(tx, who, "team_messages", item)
 
     @api.get("/suite/communication/meetings", tags=["Communication"])
@@ -89,12 +101,7 @@ def mount(api, Auth):
     @api.post("/suite/communication/meetings", status_code=201, tags=["Communication"])
     def schedule_meeting(form: Meeting, auth: Auth):
         tx, who = auth
-        key = crm.record_id()
-        link = form.join_url or f"https://meet.jit.si/InfinitiOpsTwin-{key}"
-        tx.execute("""INSERT INTO team_meetings (id, organization_id, title, starts_at, host_id, join_url, duration_minutes)
-                      VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                   (key, who.organization_id, form.title, timestamp(form.starts_at), who.user_id, link, form.duration_minutes))
-        return get(tx, who, "team_meetings", key)
+        return save_meeting(tx, who, form)
 
     @api.post("/suite/communication/meetings/{key}/cancel", tags=["Communication"])
     def cancel_meeting(key: UUID, auth: Auth):
@@ -102,4 +109,5 @@ def mount(api, Auth):
         meeting = get(tx, who, "team_meetings", key, "Meeting")
         crm.require(meeting["host_id"] == who.user_id or who.role in ADMIN)
         update(tx, who, "team_meetings", key, cancelled=1)
+        crm.activity(tx, who, "Meeting cancelled", str(key))
         return {"status": "cancelled"}

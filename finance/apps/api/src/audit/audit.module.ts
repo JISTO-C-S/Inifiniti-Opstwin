@@ -1,4 +1,5 @@
 import { Global, Injectable, Module } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -12,8 +13,8 @@ export class AuditService {
     entityType: string;
     entityId: string;
     metadata?: Record<string, unknown>;
-  }): Promise<void> {
-    await this.prisma.auditEvent.create({
+  }, client: Prisma.TransactionClient = this.prisma): Promise<void> {
+    await client.auditEvent.create({
       data: {
         tenantId: params.tenantId,
         actorId: params.actorId,

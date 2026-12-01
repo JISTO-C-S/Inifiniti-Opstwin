@@ -11,8 +11,13 @@ from pydantic import StringConstraints
 
 from .. import crm, platform
 from ..models import Form, timestamp
+from .documents import ACCESS as DOCUMENT_ACCESS
 from .planning import scope as planning_scope
-from .shared import HR, INVENTORY, IT, local_today
+from .prospects import run_scope as prospect_scope
+from .register_catalogue import REGISTERS
+from .registers import visibility as register_scope
+from .sales import ORDER_FROM
+from .shared import ADMIN, HR, INVENTORY, IT, local_today
 
 
 class Question(Form):
@@ -104,6 +109,109 @@ def summary(tx, who):
             "sales_forecast": forecasting(tx, who, platform.organization(tx, who)) if who.can("crm.write") else None}
 
 
+def workspace_overview(tx, who):
+    from . import command, growth, runtime, specialist, strategy
+
+    data = summary(tx, who)
+    metrics = data["metrics"]
+    today = local_today(tx, who).isoformat()
+    ticket_scope, ticket_args = ("1 = 1", ()) if who.role in IT else (
+        "(requester_id = ? OR assignee_id = ?)", (who.user_id, who.user_id),
+    )
+    sections = []
+
+    def section(name, route, *figures):
+        sections.append({"name": name, "route": route, "figures": dict(figures)})
+
+    if who.role in strategy.LEADERS:
+        section("Business strategy", "strategy",
+                ("Approved objectives", count(tx, who, strategy.OBJECTIVES, "status = 'Approved'")),
+                ("Active initiatives", count(tx, who, strategy.INITIATIVES, "status = 'Active'")),
+                ("Overdue initiatives", count(tx, who, strategy.INITIATIVES, "status = 'Active' AND due_on < ?", (today,))))
+    if who.role in command.MANAGERS:
+        predicate, args = runtime.scope(who)
+        section("Agent orchestration", "runtime",
+                ("Awaiting approval", count(tx, who, runtime.RUNS, f"({predicate}) AND status = 'Awaiting approval' AND deadline > ?",
+                                            (*args, timestamp()))),
+                ("Blocked runs", count(tx, who, runtime.RUNS, f"({predicate}) AND status = 'Blocked' AND deadline > ?",
+                                       (*args, timestamp()))),
+                ("Completed runs", count(tx, who, runtime.RUNS, f"({predicate}) AND status = 'Completed'", args)))
+    if growth.can_read(who, "deals"):
+        figures = []
+        for kind, stage, label in (("accounts", "Engaging", "Engaging accounts"), ("campaigns", "Published", "Published campaigns"),
+                                   ("deals", "Negotiation", "Deals in negotiation"), ("partners", "Active", "Active partners")):
+            if growth.can_read(who, kind):
+                predicate, args = growth.scope(who, kind)
+                figures.append((label, count(tx, who, growth.RECORDS, f"({predicate}) AND kind = ? AND stage = ?",
+                                             (*args, kind, stage))))
+        section("Growth agents", "growth", *figures)
+    figures = []
+    for kind, stage, label in (("tenders", "Final review", "Tenders in final review"), ("success", "Renewal", "Renewals in progress"),
+                               ("products", "Published", "Published catalogue records"), ("cash", "Review", "Periods in review")):
+        if specialist.allowed(who, kind):
+            predicate, args = specialist.scope(who, kind)
+            figures.append((label, count(tx, who, specialist.RECORDS, f"({predicate}) AND kind = ? AND stage = ?",
+                                         (*args, kind, stage))))
+    if figures:
+        section("Specialist agents", "specialist", *figures)
+    section("Project planning", "planning", ("Projects", metrics["Visible projects"]),
+            ("Overdue tasks", metrics["Overdue tasks"]))
+    if who.can("crm.write"):
+        lead_scope, args = crm.lead_scope(who)
+        orders = tx.one(f"""SELECT COUNT(*) AS total,
+                        COUNT(CASE WHEN o.status IN ('Confirmed', 'Fulfilled') THEN 1 END) AS confirmed
+                        {ORDER_FROM} WHERE o.organization_id = ? AND {lead_scope}""",
+                        (who.organization_id, *args))
+        section("Sales orders", "sales-orders", ("Orders", orders["total"]), ("Confirmed or fulfilled", orders["confirmed"]))
+        scope, args = prospect_scope(who)
+        runs = tx.one(f"""SELECT COUNT(CASE WHEN state = 'Awaiting approval' AND paused = 0 THEN 1 END) AS review,
+                                    COUNT(CASE WHEN state = 'Meeting scheduled' THEN 1 END) AS meetings
+                             FROM prospect_runs WHERE organization_id = ? AND {scope}""", (who.organization_id, *args))
+        section("Prospect workflows", "prospects", ("Awaiting approval", runs["review"]),
+                ("Meetings recorded", runs["meetings"]))
+    if who.role in HR:
+        section("HR & People", "people", ("Active employees", metrics["Active employees"]),
+                ("Open candidates", metrics["Open candidates"]),
+                ("Open attendance records", count(tx, who, "hr_attendance", "ended_at IS NULL")),
+                ("Draft payroll runs", count(tx, who, "hr_payroll", "status = 'Draft'")))
+    if who.role in INVENTORY:
+        section("Inventory", "inventory", ("Items below reorder level", metrics["Items below reorder level"]),
+                ("Purchases awaiting approval", metrics["Purchases awaiting approval"]))
+    if who.role in ADMIN:
+        section("Workflows", "workflows", ("Active rules", count(tx, who, "workflow_rules", "active = 1")),
+                ("Recorded runs", count(tx, who, "workflow_runs")))
+    section("Communication", "communication",
+            ("Channels", count(tx, who, "team_channels")),
+            ("Upcoming meetings", count(tx, who, "team_meetings", "cancelled = 0 AND starts_at >= ?", (timestamp(),))))
+    section("Documents", "documents",
+            ("Documents you can access", count(tx, who, "workspace_documents d", DOCUMENT_ACCESS, (who.user_id,) * 3)))
+    section("IT management", "it", ("Open tickets", count(tx, who, "it_tickets",
+            ticket_scope + " AND status IN ('Open', 'In progress')", ticket_args)))
+    predicates = []
+    register_args = []
+    for key, config in REGISTERS.items():
+        if not config.roles or who.role in config.roles:
+            scope, args = register_scope(who, config)
+            predicates.append(f"(register_key = ? AND {scope})")
+            register_args.extend((key, *args))
+    register_groups = tx.all(
+        f"""SELECT register_key, stage, COUNT(*) AS total,
+            COUNT(CASE WHEN due_on < ? THEN 1 END) AS overdue
+            FROM business_records WHERE organization_id = ? AND ({" OR ".join(predicates) or "1 = 0"})
+            GROUP BY register_key, stage""",
+        (today, who.organization_id, *register_args),
+    )
+    register_count = sum(row["total"] for row in register_groups)
+    overdue_registers = sum(row["overdue"] for row in register_groups
+                            if row["stage"] not in {REGISTERS[row["register_key"]].stages[-1], "Rejected", "Cancelled"})
+    section("Business registers", "registers", ("Visible records", register_count), ("Overdue records", overdue_registers))
+    section("Notifications", "notices", ("Unread workspace notifications", metrics["Unread notifications"]))
+    if who.can("team.read"):
+        section("Team & access", "team", ("Active members", count(tx, who, "memberships", "active = 1")))
+    forecast = data["sales_forecast"]
+    return {"sections": sections, "forecast": forecast}
+
+
 TOPICS = (
     (("project", "task", "deadline"), ("Visible projects", "Overdue tasks")),
     (("lead", "sale", "crm", "follow up", "follow-up"), ("Leads with overdue follow-up", "Won leads awaiting handoff")),
@@ -166,6 +274,10 @@ def mount(api, Auth):
     @api.get("/suite/analytics", tags=["Analytics"])
     def workspace_analytics(auth: Auth):
         return summary(*auth)
+
+    @api.get("/suite/workspace-overview", tags=["Analytics"])
+    def get_workspace_overview(auth: Auth):
+        return workspace_overview(*auth)
 
     @api.post("/suite/assistant", tags=["Assistant"])
     def ask_assistant(form: Question, auth: Auth):

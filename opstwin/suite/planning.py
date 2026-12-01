@@ -113,6 +113,7 @@ def mount(api, Auth):
         crm.require(manager(who, record))
         item = add(tx, who, "project_milestones", project_id=record["id"], title=form.title,
                    due_on=form.due_on.isoformat(), status=form.status)
+        crm.activity(tx, who, "Project milestone created", f"{record['name']} · {form.title}")
         return get(tx, who, "project_milestones", item)
 
     @api.put("/suite/planning/{key}/milestones/{item}", tags=["Project planning"])
@@ -122,6 +123,7 @@ def mount(api, Auth):
         crm.require(manager(who, record))
         milestone_check(tx, who, record["id"], item)
         update(tx, who, "project_milestones", item, title=form.title, due_on=form.due_on.isoformat(), status=form.status)
+        crm.activity(tx, who, "Project milestone updated", f"{record['name']} · {form.title}")
         return get(tx, who, "project_milestones", item)
 
     @api.post("/suite/planning/{key}/tasks", status_code=201, tags=["Project planning"])
@@ -135,6 +137,7 @@ def mount(api, Auth):
                    due_on=iso_date(form.due_on), milestone_id=str(form.milestone_id) if form.milestone_id else None,
                    assignee_id=assignee, status="Open", created_at=timestamp())
         notice(tx, who, assignee, "Project task assigned", form.title, f"planning?project={record['id']}")
+        crm.activity(tx, who, "Project task created", f"{record['name']} · {form.title}")
         return get(tx, who, "project_tasks", item)
 
     @api.put("/suite/planning/{key}/tasks/{item}", tags=["Project planning"])
@@ -149,6 +152,7 @@ def mount(api, Auth):
                milestone_id=str(form.milestone_id) if form.milestone_id else None, assignee_id=assignee)
         if assignee != current["assignee_id"]:
             notice(tx, who, assignee, "Project task assigned", form.title, f"planning?project={record['id']}")
+        crm.activity(tx, who, "Project task updated", f"{record['name']} · {form.title}")
         return get(tx, who, "project_tasks", item)
 
     @api.patch("/suite/planning/{key}/tasks/{item}", tags=["Project planning"])
@@ -157,7 +161,9 @@ def mount(api, Auth):
         record = project(tx, who, key)
         current = get(tx, who, "project_tasks", item, "Task")
         crm.require(current["project_id"] == record["id"] and (manager(who, record) or current["assignee_id"] == who.user_id))
-        update(tx, who, "project_tasks", item, status=form.status)
+        if current["status"] != form.status:
+            update(tx, who, "project_tasks", item, status=form.status)
+            crm.activity(tx, who, "Project task status updated", f"{current['title']} · {form.status}")
         return get(tx, who, "project_tasks", item)
 
     @api.put("/suite/planning/{key}/resources", tags=["Project planning"])
@@ -172,6 +178,7 @@ def mount(api, Auth):
                    (crm.record_id(), who.organization_id, record["id"], str(form.user_id), form.responsibility,
                     form.planned_hours))
         notice(tx, who, form.user_id, "Project resource allocated", record["name"], f"planning?project={record['id']}")
+        crm.activity(tx, who, "Project resource allocation saved", record["name"])
         return {"status": "allocated"}
 
     @api.delete("/suite/planning/{key}/resources/{item}", status_code=204, tags=["Project planning"])
@@ -179,5 +186,7 @@ def mount(api, Auth):
         tx, who = auth
         record = project(tx, who, key)
         crm.require(manager(who, record))
-        tx.execute("DELETE FROM project_resources WHERE organization_id = ? AND project_id = ? AND id = ?",
+        result = tx.execute("DELETE FROM project_resources WHERE organization_id = ? AND project_id = ? AND id = ?",
                    (who.organization_id, record["id"], str(item)))
+        if result.rowcount:
+            crm.activity(tx, who, "Project resource released", record["name"])

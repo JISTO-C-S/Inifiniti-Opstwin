@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Header,
+  Headers,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -12,6 +13,7 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import { requireBridgeSecret } from '../bridge/bridge-auth';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { Response } from 'express';
@@ -24,6 +26,7 @@ import {
   AddInvoiceItemDto,
   CreateExpenseDto,
   CreateInvoiceDto,
+  CreateOrderInvoiceDto,
   CreateQuoteDto,
   CreateTaxCodeDto,
   CreateVendorBillDto,
@@ -52,6 +55,14 @@ export class FinanceController {
   @ApiOperation({ summary: 'Create an invoice with line items and deterministic totals' })
   createInvoice(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateInvoiceDto) {
     return this.financeService.createInvoice(user, dto);
+  }
+
+  @Post('invoices/from-sales-order')
+  @Roles(Role.COMPANY_OWNER, Role.COMPANY_ADMIN, Role.FINANCE_USER)
+  createOrderInvoice(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateOrderInvoiceDto,
+                     @Headers('x-opstwin-bridge') presented = '') {
+    requireBridgeSecret(presented);
+    return this.financeService.createOrderInvoice(user, dto);
   }
 
   @Get('invoices')

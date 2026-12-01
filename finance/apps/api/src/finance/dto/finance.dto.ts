@@ -93,6 +93,11 @@ export class CreateInvoiceDto {
   items!: CreateInvoiceItemDto[];
 }
 
+export class CreateOrderInvoiceDto extends CreateInvoiceDto {
+  @IsUUID()
+  sourceSalesOrderId!: string;
+}
+
 export class AddInvoiceItemDto extends CreateInvoiceItemDto {}
 
 export class UpdateInvoiceStatusDto {

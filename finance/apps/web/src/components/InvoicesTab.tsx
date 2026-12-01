@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { apiFetch, AuthUser } from '@/lib/api';
 import { ProjectField, ProjectOption } from './ProjectField';
+import { OrderInvoiceDialog } from './OrderInvoiceDialog';
 import {
   AlertTriangle, Ban, CircleDollarSign, CreditCard, Download, FileDown, Percent, Plus, Printer, Receipt, ReceiptText, Search, Send, Trash2, Upload, Wallet,
 } from 'lucide-react';
@@ -39,6 +40,7 @@ export function InvoicesTab({ user }: { user: AuthUser }) {
 
   // create modal
   const [showCreate, setShowCreate] = useState(false);
+  const [showOrder, setShowOrder] = useState(false);
   const [project, setProject] = useState<ProjectOption | null>(null);
   const [saving, setSaving] = useState(false);
   const [invNum, setInvNum] = useState('');
@@ -95,11 +97,11 @@ export function InvoicesTab({ user }: { user: AuthUser }) {
   });
 
   const stats = useMemo(() => {
-    const live = invoices.filter((i) => i.status !== 'VOID');
+    const live = invoices.filter((i) => i.status !== 'VOID' && i.currency === cur);
     const billed = live.reduce((a, i) => a + Number(i.totalAmount), 0);
     const bal = live.reduce((a, i) => a + Number(i.balanceAmount ?? Number(i.totalAmount) - Number(i.paidAmount)), 0);
     return { billed, bal, collected: billed - bal };
-  }, [invoices]);
+  }, [invoices, cur]);
 
   function updateLine(idx: number, patch: Partial<Line>) {
     setLines((ls) => ls.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
@@ -274,17 +276,25 @@ export function InvoicesTab({ user }: { user: AuthUser }) {
           {canManage && (
             <button onClick={exportAll} className="btn-secondary"><Download className="h-4 w-4" /> Export CSV</button>
           )}
+          {canManage && <button onClick={() => setShowOrder(true)} className="btn-secondary">Invoice a sales order</button>}
           {canManage && (
             <button onClick={() => setShowCreate(true)} className="btn-primary"><Plus className="h-4 w-4" /> New invoice</button>
           )}
         </>}
       />
       {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
+      {showOrder && <OrderInvoiceDialog onClose={() => setShowOrder(false)} onCreated={invoice => {
+        setShowOrder(false);
+        setStatus('ALL');
+        setQuery(invoice.invoiceNumber);
+        toast('Invoice ' + invoice.invoiceNumber + ' is available.');
+        void load();
+      }} />}
 
       <div className="mb-6 grid gap-4 sm:grid-cols-3">
-        <KpiCard label="Billed" value={money(stats.billed, cur)} icon={ReceiptText} />
-        <KpiCard label="Collected" value={money(stats.collected, cur)} icon={CircleDollarSign} tone="green" />
-        <KpiCard label="Balance due" value={money(stats.bal, cur)} icon={Wallet} tone="amber" />
+        <KpiCard label={`Billed · ${cur}`} value={money(stats.billed, cur)} icon={ReceiptText} />
+        <KpiCard label={`Collected · ${cur}`} value={money(stats.collected, cur)} icon={CircleDollarSign} tone="green" />
+        <KpiCard label={`Balance due · ${cur}`} value={money(stats.bal, cur)} icon={Wallet} tone="amber" />
       </div>
 
       <section className="card overflow-hidden">

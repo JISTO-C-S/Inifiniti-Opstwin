@@ -12,14 +12,19 @@ export const customerStatuses = ['Prospect', 'Active', 'Inactive'];
 export const currencies = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'AUD', 'CAD', 'SGD'];
 export const followKinds = ['Call', 'Email', 'Meeting', 'Task'];
 export const navGroups = [
-    ['WORKSPACE', [['overview', 'Overview', 'layout-dashboard'], ['assistant', 'Business assistant', 'sparkle'],
+    ['WORKSPACE', [['overview', 'Overview', 'layout-dashboard'], ['command', 'Command Centre', 'chart-no-axes-combined'], ['strategy', 'Business strategy', 'target'],
+        ['runtime', 'Agent orchestration', 'network'], ['assistant', 'Business assistant', 'sparkle'],
         ['notices', 'Notifications', 'bell']]],
-    ['CRM & DELIVERY', [['leads', 'Leads', 'target'], ['customers', 'Customers', 'contact-round'],
+    ['CRM & DELIVERY', [['prospects', 'Prospect workflows', 'list-checks'], ['growth', 'Growth agents', 'target'], ['specialist', 'Specialist agents', 'clipboard-list'], ['leads', 'Leads', 'target'], ['customers', 'Customers', 'contact-round'],
         ['followups', 'Follow-ups', 'calendar-clock'], ['sales-orders', 'Sales orders', 'hand-coins'],
         ['projects', 'Projects', 'folder-kanban'], ['planning', 'Project planning', 'list-checks']]],
+    ['FINANCE', [['finance-setup', 'Finance & Approvals', 'hand-coins'], ['finance-quotes', 'Quotations', 'clipboard-list'],
+        ['finance-invoices', 'Invoices', 'hand-coins'], ['finance-vendor-bills', 'Vendor bills', 'briefcase-business'],
+        ['finance-expenses', 'Expenses', 'hand-coins'], ['finance-approvals', 'Approvals', 'list-checks'],
+        ['finance-ledger', 'General ledger', 'clipboard-list'], ['finance-notifications', 'Finance notifications', 'bell']]],
     ['BUSINESS', [['people', 'HR & People', 'users'], ['inventory', 'Inventory', 'briefcase-business'],
         ['workflows', 'Workflows', 'network'], ['communication', 'Communication', 'video'],
-        ['analytics', 'Analytics', 'chart-no-axes-combined'], ['documents', 'Documents', 'clipboard-list'],
+        ['registers', 'Business registers', 'clipboard-list'], ['analytics', 'Analytics', 'chart-no-axes-combined'], ['documents', 'Documents', 'clipboard-list'],
         ['it', 'IT management', 'shield-check']]],
     ['ADMINISTRATION', [['team', 'Team & access', 'users'], ['audit', 'Activity log', 'shield-check'], ['settings', 'Workspace settings', 'settings']]],
 ];
@@ -30,7 +35,7 @@ export const labels = {
     followups: 'Review upcoming reminders and record completed follow-ups.',
     projects: 'View projects created from won deals and their customer details.',
     team: 'Invite employees and manage their workspace access.',
-    audit: 'Review sign-ins, access changes and changes to CRM records.',
+    audit: 'Review recent changes across this workspace.',
     settings: 'Manage company information, currency and time zone.',
 };
 export const esc = (value = '') => String(value ?? '').replace(/[&<>"']/g, char =>
@@ -142,9 +147,9 @@ export function optionsHTML(options, value = '') {
     }).join('');
 }
 
-export function textarea(label, name, value = '', required = false) {
+export function textarea(label, name, value = '', required = false, max = 4000) {
     const id = `ui-field-${++fieldNumber}`;
-    return `<label class="field wide"><span id="${id}">${esc(label)}</span><textarea aria-labelledby="${id}" name="${esc(name)}" rows="3" maxlength="4000" ${required ? 'required' : ''}>${esc(value)}</textarea></label>`;
+    return `<label class="field wide"><span id="${id}">${esc(label)}</span><textarea aria-labelledby="${id}" name="${esc(name)}" rows="3" maxlength="${esc(max)}" ${required ? 'required' : ''}>${esc(value)}</textarea></label>`;
 }
 
 export function followRows(items, zone, complete = false) {
